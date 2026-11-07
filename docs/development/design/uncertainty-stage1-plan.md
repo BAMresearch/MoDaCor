@@ -2,8 +2,8 @@
 
 | | |
 | --- | --- |
-| **Status** | Draft, revision 6 (2026-11-07), for the **redefined Stage 1** (shared scalar sources). Codex reviews it in iterations with Claude (review log, §9), and then the maintainer approves it together with the specification. Work begins after approval, once the instrument examples in MoDaCor-examples run end to end. |
-| **Normative source** | [Uncertainty propagation specification](uncertainty-propagation-spec.md), version 2.1-draft: §§5–13 and Appendix A. This plan only orders and sizes the work; where the two differ, the specification wins. |
+| **Status** | Draft, revision 7 (2026-11-07), for the **redefined Stage 1** (shared scalar sources). Codex reviews it in iterations with Claude (review log, §9), and then the maintainer approves it together with the specification. Work begins after approval, once the instrument examples in MoDaCor-examples run end to end. |
+| **Normative source** | [Uncertainty propagation specification](uncertainty-propagation-spec.md), version 2.2-draft: §§5–13 and Appendix A. This plan only orders and sizes the work; where the two differ, the specification wins. |
 | **History** | Revisions 1–4 planned the superseded bounds design (specification Appendix C); revision 4 is commit `4aac6d4`. Its working rules carry over (§2); its tasks do not. |
 | **Out of scope** | The later capabilities of specification §12: statistical lineages, interpolated statistics, fit-input reuse, geometry calibration sources, Q-dependent standard uncertainties, large per-element source arrays, Q resolution (R19). Chunked processing with the flag on (D6). |
 
@@ -77,21 +77,21 @@ Unchanged from revision 4 where it applies:
 | --- | --- | --- | --- | --- | --- |
 | **P** | **Preparation (no code in `src/`)** | | | | |
 | P1 | Answer Q1–Q12 in the specification | spec | M, provisional | maintainer | planned |
-| P2 | Flag-off baseline of every example pipeline; pinned memory case | — | S–M | working examples | planned |
+| P2 | Flag-off baseline of every example pipeline; pinned memory case | — | S–M | working examples, Q12 | planned |
 | P3 | Decisions D1–D11 | — | S | maintainer | planned |
-| P4 | Independent oracle and Monte Carlo harness | — | M, provisional | — | planned |
+| P4 | Independent oracle and Monte Carlo harness | — | M, provisional | Q12 | planned |
 | **F** | **Foundation (no behaviour change)** | | | | |
 | F1 | Source identity, registry, binding rules, external UUID5 and the run's source table | S1-SRC | M | P3, Q9 | planned |
-| F2 | Pipeline-level `uncertainty:` block (including `sources`) on every pipeline path; readiness guard; chunked rejection | foundation | M–L | P3 (D5, D6) | planned |
+| F2 | Pipeline-level `uncertainty:` block (including `sources`) on every pipeline path; readiness guard; chunked rejection | foundation | M–L | P3 (D5, D6), Q9 | planned |
 | F3 | Run configuration and scoped operation policy | foundation | M | F2 | planned |
-| F4a | Stage 1 state on `BaseData`: responses, anchors, snapshots, flags, statistical origins, semantics | foundation | M–L | F1, F3, P3 (D2, D3, D7), Q11 | planned |
+| F4a | Stage 1 state on `BaseData`: responses, anchors, snapshots, flags, measurement identities and active dependencies, semantics | foundation | M–L | F1, F3, P3 (D2, D3, D7), Q11 | planned |
 | F4b | Transport through every constructor and accessor; response-aware successors of `magnitudes` and `scalar_components`; audit of `.uncertainties` readers | foundation | M | F4a | planned |
-| F5 | Capability declarations and common step arguments | foundation | M | F3, P3 (D8) | planned |
-| F6 | Memory feasibility spike: normalisation, 2D subtraction, self-absorption, reduction; in-place writers | foundation | M | P2, F4a | planned |
+| F5 | Capability declarations, common step arguments and the preflight of D9 | foundation | M | F3, P3 (D8, D9), Q1, Q2, Q5, Q9, Q10 | planned |
+| F6 | Memory feasibility spike: fixed-basis and per-element sources through normalisation, 2D subtraction, self-absorption, reduction; in-place writers | foundation | M | P2, F4a, Q10 | planned |
 | F7 | Policy identity and source-table identity for reused processing results | foundation | M | F1, F3, P3 (D10) | planned |
 | **G1** | **Gate: P1 (Q1, Q2, Q5, Q9–Q11), P4, F1–F7 complete** | | | | |
 | **SM** | **Semantics (S1-SEM)** | | | | |
-| SM1 | Targets, semantics, spreads and statistical origins in producers | S1-SEM | M | G1 | planned |
+| SM1 | Targets, semantics, spreads, measurement identities and active dependencies in producers | S1-SEM | M | G1 | planned |
 | SM2 | Alternatives rules, fills and component deduplication | S1-SEM | M | SM1 | planned |
 | SM3 | Producer transitions from `propagate_to_all` | S1-SEM | S–M | SM1, SR1 | planned |
 | SM4 | Combination modules and export-estimate selection | S1-SEM | M | SM1 | planned |
@@ -100,14 +100,15 @@ Unchanged from revision 4 where it applies:
 | SR2 | Signed propagation through binary, unary and unit conversion, with anchors | S1-SRC | M–L | SR1, SM2 | planned |
 | SR3 | Reductions: linear response contractions beside the statistical kernels | S1-SRC | M | SR2 | planned |
 | SR4 | Indexing, concatenation and linear maps (including `SubtractInterpolated1D` and fit preparation) | S1-SRC | M | SR2, SR3 | planned |
-| SR5 | Derived scalars: processing-data operands and the absorption-thickness route | S1-SRC | M | SR2, SR3, Q3, Q4, P3 (D11) | planned |
+| SR5a | Processing-data scalar operands (`Divide`, `Multiply`, the self-absorption corrections) | S1-SRC | S–M | SR2, P3 (D11) | planned |
+| SR5b | Absorption-thickness step and derived-scalar tests | S1-SRC | M | SR5a, SR3, Q3, Q4 | planned |
 | SR6 | Joint reduction over repetitions (repetition covariance) | S1-SRC | M–L | SR3, Q3 | planned |
-| SR7a | Fits: absolute covariance factor and inherited source sensitivities | S1-SRC | M–L | SR3, SR4, Q5 | planned |
-| SR7b | External standards: qualified references, calibration results and their import | S1-SRC | M | SR7a, Q6 | planned |
-| SR8a | Source-aware flat-plate self-absorption | S1-SRC | M | SR5, Q7 | planned |
-| SR8b | Source-aware capillary self-absorption and sample-container corrections | S1-SRC | M | SR5, Q7 | planned |
+| SR7a | Fits: the estimator sensitivity `S`, absolute covariance factor and inherited source sensitivities | S1-SRC | L, provisional | SR3, SR4, Q5 | planned |
+| SR7b | External standards: qualified references, calibration results and their import | S1-SRC | M | SR7a, OF2, Q6 | planned |
+| SR8a | Source-aware flat-plate self-absorption | S1-SRC | M | SR5a, Q7 | planned |
+| SR8b | Source-aware capillary self-absorption and sample-container corrections | S1-SRC | M–L | SR5a, Q7 | planned |
 | SR9 | Steps that are not source-aware raise | S1-SRC | S–M | SR2, F5, Q1, P3 (D9) | planned |
-| **M1** | **Core checkpoint: SM and SR merged; their tests pass in one run. Pipelines stay blocked.** | | | | |
+| **M1** | **Core checkpoint: SM and SR merged (SR7b after OF2); their tests pass in one run. Pipelines stay blocked.** | | | | |
 | **OF** | **Outputs and flags (S1-OUT)** | | | | |
 | OF1 | Flags: detection, propagation, `on_flag` | S1-OUT | M | SR2, SR4, SR7a | planned |
 | OF2 | Codec and reconstruction of the Stage 1 state; streamed response writing | S1-OUT | M | F4b, OF1 | planned |
@@ -116,7 +117,7 @@ Unchanged from revision 4 where it applies:
 | **M2** | **Internal activation: M1 and OF merged; the readiness guard admits internal runs.** | | | | |
 | **N, EX** | **Modules and example pipelines** | | | | |
 | N1 | Audit of the 42 public steps: source-aware through `BaseData`, source-aware by S2.20, or raising; in-place writers | S1-SRC | M | M2 | planned |
-| EX1 | MOUSE: registry, derived or repetition sources, the shared background transmission, μ | examples | M | M2, SR5, SR6, SR8a, Q3, Q4, Q12 | planned |
+| EX1 | MOUSE: registry, derived or repetition sources, the shared background transmission, μ; per-frame flux kept | examples | M | M2, SR5b, SR6, SR8a, Q3, Q4, Q12 | planned |
 | EX2a | SAXSess: calibration fit and external standard | examples | M | M2, SR7b, Q6 | planned |
 | EX2b | I22 SAXS: calibration fit and external standard | examples | M | M2, SR7b, Q6 | planned |
 | EX3 | Operando pipelines: flag review | examples | S | M2, OF1 | planned |
@@ -135,7 +136,8 @@ repository.
 ## 4. Milestones
 
 - **M1, core checkpoint.** All SM and SR tasks merged; their acceptance tests
-  pass in one integration run. Pipelines still reject the flag.
+  pass in one integration run. SR7b imports earlier calibration results
+  through the codec, so it follows OF2. Pipelines still reject the flag.
 - **M2, internal activation.** M1 plus the flags and outputs (OF1–OF4). The
   readiness guard admits `uncertainty.stage1: true` for internal runs, so the
   example pipelines can be converted (EX1–EX3).
@@ -148,29 +150,29 @@ repository.
 | ID | Question | Recommendation |
 | --- | --- | --- |
 | D1 | Merge per task or keep a branch? | Merge per task behind the guard and milestones. |
-| D2 | Where the Stage 1 state lives | One `attrs` container held by `BaseData`: responses, anchors, flags, statistical origins, semantics, targets and spreads. It does not propagate itself; F4a defines ownership, copying and atomic installation. |
+| D2 | Where the Stage 1 state lives | One `attrs` container held by `BaseData`: responses, anchors, flags, measurement identities and active dependencies, semantics, targets and spreads. It does not propagate itself; F4a defines ownership, copying and atomic installation. |
 | D3 | `BaseData.uncertainties` | Keeps its name and holds statistical estimates only (specification S1.1–S1.3, P3). F4b audits its readers (modules, sinks, plots, `FindScaleFactor1D._combined_sigma`). |
 | D4 | Flag-off and flag-on rules | Selected per operation through the F3 policy. An operation on objects that carry responses outside an active Stage 1 policy raises, so restored or stray objects never lose their responses silently. |
 | D5 | How steps reach pipeline-level configuration | Immutable run configuration through `run_pipeline_job`, `Pipeline.run` and direct `ProcessStep.execute`; never copied into a `DataBundle`; no mutable global state. Arithmetic receives a scoped policy (F3). |
 | D6 | Chunked processing | Rejected with the flag on (F2); a follow-up after activation adds the response layout to chunk planning and the chunked sink. |
 | D7 | Anchors, snapshots and materialisation | There are two kinds of anchor: nominal branch signals, and pixel-dependent derivatives, with one derivative per derived quantity shared by its sources. An anchor is a snapshot; buffers that are later written in place are copied first (S2.8). Responses may be materialised where arrays are small (after a reduction to 1D) or where the F6 budget allows. Export streams one response at a time. |
 | D8 | Where the step-level keys are declared | Defined once, exposed through `ProcessStep.effective_config_schema()` and the merged `ProcessStepDescriber.arguments`, filtered by declared capabilities, with isolation tests (revision 4, D13). |
-| D9 | How steps that are not source-aware raise (Q1) | A check at the framework boundary around `ProcessStep.execute()`, before `calculate()`. It inspects the step's processing reads and `IoSource` operands for responses, and raises before mutation if the step is not declared source-aware. |
+| D9 | How steps that are not source-aware raise (Q1, S2.21) | A preflight before preparation and `calculate()` from the step's validated operand declarations, registry bindings and processing reads (the dependency contract); `IoSource.get_data()` returns plain arrays, so responses cannot be inspected there. The response-aware loader raises as a backstop. A step whose contract does not expose its operand use is rejected under Stage 1. |
 | D10 | Reused processing results | A policy identity covering the pipeline block, the effective step-level settings and the source table, compared before dirty-step selection in `ProcessService._prepare_process_execution` and in dry-run planning, paired with the snapshot through success, rollback and fallback (revision 4, F7). |
-| D11 | How derived scalars reach the steps that use them (S2.11) | Steps that take a scalar operand (`Divide`, `Multiply`, the self-absorption corrections) accept a processing-data operand as an alternative to their `IoSource` keys. The absorption thickness comes from a small dedicated step computing `−ln(T / T_c) / μ` from processing-data and `IoSource` operands; a general expression step is not added. |
+| D11 | How derived scalars reach the steps that use them (S2.11) | Steps that take a scalar operand (`Divide`, `Multiply`, the self-absorption corrections) accept a processing-data operand as an alternative to their `IoSource` keys, through the existing required-input validation and dependency contract, mutually exclusive with the `IoSource` keys. The absorption thickness comes from a small dedicated step computing `−ln(T / T_c) / μ`, validating its domain (`0 < T < T_c`, `μ > 0`) and units before any mutation. A general expression step is not added. |
 
 ## 6. Acceptance-test ownership
 
 | Tests (§11.2) | Owner | Notes |
 | --- | --- | --- |
 | T1-01 | SR3 | division by a source, then a mean |
-| T1-02, T1-03 | SR5 | derived scalars |
+| T1-02, T1-03 | SR5b | derived scalars |
 | T1-04 | SR8a | |
-| T1-05 | SR5 | needs reductions (SR3) and the derived thickness; its memory assertion is V2 |
+| T1-05 | SR5b | needs reductions (SR3) and the derived thickness; its memory assertion is V2 |
 | T1-06 | SR6 | the MOUSE value is checked again in V1 after EX1 |
 | T1-07 (a), (b) | SR7a | |
 | T1-07 (c) | OF1 | the `fit_input_reuse` flag |
-| T1-08 | SR7b | cross-run reconciliation of exported tables is in T1-17 (a) |
+| T1-08 | SR7b | the import uses the OF2 codec; reconciliation of exported tables is in T1-17 (a) |
 | T1-09 | SR4 | |
 | T1-10 | SR1 | the partial-rerun part uses F7 |
 | T1-11 | SM1 | |
@@ -198,14 +200,14 @@ before that task starts; Q1, Q2, Q5 and Q9–Q11 before G1.
 **P2. Baseline.** Record the outputs of every example pipeline (keys, units,
 uncertainty keys, values) with a comparison harness, and pin the Eiger2 4M
 memory case (shape, dtype, pipeline, version, method; persistent and peak
-memory separately). Also record a statistical-only reference for each
-absolute-intensity pipeline: the flag-off pipeline with the sources it will
-declare removed from the estimates (T1-20).
+memory separately). The baseline keeps the existing estimators (Q12); it is
+the migration reference, not the 1e-12 reference of T1-20, which is computed
+on the converted pipelines.
 
 **P4. Oracle.** An independent first-order oracle that computes signed
 responses by numerical differentiation of the whole correction chain with
-respect to each source, plus a Monte Carlo harness that samples the sources
-and the statistical noise. Completion: it reproduces T1-01 to T1-03 and the
+respect to each source (refitting where the chain contains a fit), plus a
+Monte Carlo harness that samples the sources and the statistical noise. Completion: it reproduces T1-01 to T1-03 and the
 MOUSE values of §6.4, and has fixtures for every numerical test of §11.2.
 
 ### Foundation
@@ -231,7 +233,7 @@ step ID for flags and provenance.
 **F4a. State representation.** D2, D3, D7. It covers:
 - the container;
 - the two kinds of anchor, the snapshot rule and the ownership of anchors;
-- statistical-origin tags;
+- measurement identities, active statistical dependencies and provenance, kept apart (§7);
 - copying and atomic installation; `copy` and `indexed`.
 
 Unimplemented operations raise under a Stage 1 policy.
@@ -247,13 +249,15 @@ adapters that use them are listed with their owning tasks. Audit of
 **F5. Capabilities and step arguments.** D8: declarations (source-aware,
 producer, binary operation, source operands) with the inheritance rule of
 revision 4 (awareness belongs to the class defining `calculate()`), and the
-central definitions of `<operand>_source_id`, `<operand>_uncertainties_roles`,
-the processing-data operand (D11), `fit_covariance`, `propagate_to_all_role`
-and `fill`.
+central definitions of `<operand>_source_id` and `<operand>_source_ids`,
+`<operand>_uncertainties_roles`, the processing-data operand (D11),
+`fit_covariance`, `propagate_to_all_role` and `fill`. It also adds the
+preflight of D9.
 
 **F6. Memory feasibility spike.** On the P2 case:
-- **the chain:** flux and transmission normalisation, a 2D background subtraction, a flat-plate self-absorption correction and an azimuthal reduction, with 2, 8 and 32 sources;
-- **measurements:** unique retained base buffers (behind views and broadcasts), and peak temporaries;
+- **the chain:** flux and transmission normalisation, a 2D background subtraction, a flat-plate self-absorption correction and an azimuthal reduction;
+- **two source classes, measured separately:** fixed-basis scalar sources (2, 8 and 32) and per-element per-frame sources, with the existing estimator unchanged;
+- **measurements:** frame-equivalent retained bytes (behind views and broadcasts), and peak temporaries;
 - **the in-place writers:** a list of the steps that write into signal buffers (`ApplyMask`, `SubtractInterpolated1D`, the capillary correction) and the snapshot or copy-on-write rule each needs.
 
 Completion: the T1-22 budget holds, or STOP.
@@ -268,7 +272,8 @@ reruns keep `uid`s and reject conflicting metadata.
 `standard_error_sum`; `standard_deviation` into `spreads`), `IndexedAverager`
 (SEM; STD into `spreads`) and the adapter `prepare_static_scalar` in
 `modules/helpers/scattering/detector_data.py` (the kernel in
-`models.statistics` stays numerical). Producers add statistical-origin tags.
+`models.statistics` stays numerical). Ingestion assigns measurement
+identities; producers activate them as statistical dependencies (§7).
 
 **SM2. Alternatives rules.** §5.2, in the arithmetic path of `BaseData`.
 
@@ -302,29 +307,36 @@ pixel-dependent factors (a new derivative anchor or materialisation, D7).
 Responses are exact under these maps, so the existing two-branch interpolation
 needs no fusion; the statistical part only raises its flag (OF1).
 
-**SR5. Derived scalars.** S2.11, §6.4, Q3, Q4, D11:
-- processing-data operands for `Divide` and `Multiply`, and for the self-absorption corrections, owned here and used by SR8;
-- the absorption-thickness step;
+**SR5a. Processing-data operands.** D11: a processing-data alternative to
+the `IoSource` scalar operands of `Divide`, `Multiply` and the self-absorption
+corrections, through the existing required-input validation and dependency
+contract.
+
+**SR5b. Derived scalars.** S2.11, §6.4, Q3, Q4:
+- the absorption-thickness step (D11);
 - tests showing that transmission, flux and absorption thickness computed with `BaseData` arithmetic share their sources exactly, including a container transmission `T_c`;
-- the attenuation coefficient as a source where Q4 says so.
+- the attenuation coefficient as a source where Q4 says so, otherwise recorded as held fixed.
 
 **SR6. Repetition covariance.** S2.12, Q3:
 - a joint reduction of several scalar quantities over a repetition axis: a new step, with units, a missing-data policy (common selection only) and covariance validation;
-- it produces their means and the factorised sources with their metadata.
+- it produces their means and the factorised sources with their metadata, and carries responses to sources constant over the repetitions without counting them again.
 
 **SR7a. Fits.** S2.13, Q5:
-- **the kernel:** `models.scaling.fit_scale_factor_1d` returns the parameter order, the absolute covariance, the reduced χ² and the Jacobian needed for inherited sensitivities. `ScaleFitResult` today keeps only marginal σ, and always scales by the reduced χ²;
-- **the step:** `FindScaleFactor1D` exports the fit sources and the inherited responses, and supports `fit_covariance: residual_scaled`;
+- **the sensitivity:** the estimator sensitivity `S = −(∂F/∂p)⁻¹ ∂F/∂u` of `models.scaling.fit_scale_factor_1d` at convergence. It covers the actual loss (default `huber`), the parameter-dependent weights `√(σ_ref² + (s σ_work)²)`, and inputs on both curves. It is computed analytically or by central-difference refitting, and validated against the other method. The frozen-Jacobian form is not sufficient: on a scale fit with nonzero residuals and a source on the working curve, it gives −0.06881 against −0.06904 from refitting;
+- **the result:** `ScaleFitResult` returns the parameter order, the absolute covariance `S diag(v_stat) Sᵀ`, `S` for the declared sources, and the reduced χ². Today it keeps only marginal σ and always scales by the reduced χ²;
+- **the step:** `FindScaleFactor1D` exports the fit sources and the inherited responses, supports `fit_covariance: residual_scaled`, and raises on rank-deficient fits;
 - **the statistical σ:** `_combined_sigma` uses the selected statistical estimate instead of combining every key;
 - **the lognormal fitter:** it uses a different uncertainty convention; it is aligned with the rest or documented as out of scope.
 
+The size is provisional, pending the analytic-versus-refit choice.
+
 **SR7b. External standards.** S2.14, S2.4, Q6:
 - the calibration factor with the certified source (qualified reference, UUID5), the standard measurement's inherited sources and the fit sources;
-- importing a calibration result from an earlier run with its source table, keeping its `uid`s.
+- importing a calibration result from an earlier run through the OF2 codec, keeping its `uid`s.
 
 **SR8a. Flat plate.** S2.20, Q7: `FlatPlateSelfAbsorptionCorrection`:
 - a signed derivative with respect to the transmission, instead of today's `|derivative| · σ`;
-- the transmission read as a processing-data operand when derived (SR5).
+- the transmission read as a processing-data operand when derived (SR5a).
 
 **SR8b. Capillary.** S2.20, Q7: `CapillarySelfAbsorptionCorrection` and
 `CapillarySampleContainerCorrection`:
@@ -338,9 +350,9 @@ and its error message.
 
 **OF1. Flags.** §7:
 - `broadcast_statistics`, detected in `BaseData` broadcasting;
-- `reused_statistics`, from intersecting statistical origins;
+- `reused_statistics`, from intersecting active statistical dependencies, with declared linear-map adapters exempt for their own branches;
 - `interpolated_statistics`, from linear maps with fan-out above 1;
-- `fit_input_reuse`, from statistical origins, so that copies made before the fit are caught;
+- `fit_input_reuse`, from the active dependencies recorded for the fit inputs, so that copies made before the fit are caught;
 - `legacy_fold`;
 - union propagation and `on_flag`.
 
@@ -370,7 +382,7 @@ equations (specification §6.4):
 - **the normalisation sources:** derive them from the per-repetition beam measurements (`T = c F_s / F_0`, `d = −ln(T / T_c) / μ`), or obtain them through the repetition covariance, as Q3 decides;
 - **the background transmission:** bind `T_c` as one source shared by the background branch's normalisation and the sample thickness;
 - **μ:** declare it per Q4;
-- **frame normalisation:** normalise frames by the repetition means (Q12);
+- **frame normalisation:** keep the per-frame flux normalisation (Q12); under the repetition route, attach the flux factor loadings to the per-frame flux as a uniform relative response, and document the overlap with the frame-scatter SEM;
 - **self-absorption:** account for the transmission used again in the self-absorption correction.
 
 **EX2a. SAXSess** and **EX2b. I22 SAXS.** The glassy-carbon calibration fits
@@ -385,12 +397,13 @@ what they mean for time averages and frame differences.
 ### Validation, documentation, activation
 
 **V1. Workflow validation.** T1-20 and T1-21 on the converted example
-pipelines, with the Monte Carlo harness of P4 and the statistical-only
-references of P2.
+pipelines, with the Monte Carlo harness of P4. It includes the migration report
+against the P2 baseline per instrument (re-derived quantities, unrounded
+inputs) and, for MOUSE, the Monte Carlo check of the overlap between the
+paired route and the frame-scatter SEM.
 
-**V2. Memory.** T1-22 on the converted pipelines against the P2 baseline:
-unique retained buffers, peak temporaries, and scaling with the number of
-sources.
+**V2. Memory.** T1-22 (a) and (b) on the converted pipelines against the P2
+baseline, in frame-equivalent bytes.
 
 **DOC.** Specification §13.
 
@@ -410,8 +423,11 @@ maintainer decides on the default; minor release with an
   only with the equation actually used. In the MOUSE files this includes a
   constant transmission correction and the background transmission.
 - **Repetition covariance from few, possibly drifting repetitions** (Q3).
-- **Fit models.** Inherited sensitivities rely on the linearised solution at
-  convergence; robust losses and bounded parameters need care (SR7a).
+- **Fit sensitivities.** The example fits use the `huber` loss and
+  parameter-dependent weights; `S` must be validated against refitting
+  (SR7a, T1-07). Bounded parameters are not supported in the first delivery.
+- **Estimator changes.** Converting a pipeline must not silently change its
+  nominal estimator (Q12); migration differences are reported, not hidden.
 - **Memory** of responses during the 2D steps, and the number of live anchors
   after self-absorption corrections (F6, V2).
 - **Breadth** of the module audit (N1).
@@ -469,3 +485,31 @@ maintainer decides on the default; minor release with an
     - foundation-shaping answers moved into gate G1;
     - F6 is now a feasibility spike;
     - D7 and D9 revised, D11 added.
+- **(2026-11-07): review round 5** (Codex, on 2.1-draft and revision 6):
+  another focused round needed. Codex confirmed the `T_c` reconstruction and
+  the graph. Claude verified the new findings:
+  - **The fit formula.** Codex was right that it is incomplete: with nonzero
+    residuals and a source on the working curve, the frozen-Jacobian form
+    gives −0.06881 where refitting gives −0.06904. Implicit differentiation
+    including the design term reproduces the refit.
+  - **Robust losses.** Every example fit uses the default `huber` loss, so the
+    first delivery cannot restrict itself to plain least squares.
+  - **Remaining points accepted:** Q12 changes the estimator; the
+    S2.12 qualifications; the origin-tag semantics; the D9 preflight; per-key
+    bindings and replacement measurements; the per-element memory class;
+    SR7b needs the codec.
+- **(2026-11-07): revision 7** (Claude), for specification 2.2-draft:
+  - **Specification:**
+    - S2.13 defines the fit by its stationarity condition and sensitivity `S`;
+    - S2.12 qualified;
+    - S2.3–S2.5 gain per-key bindings, reruns with replacement measurements,
+      and physical-metadata conflicts;
+    - §7 separates measurement identity, active dependencies and provenance;
+    - Q12 reversed: the per-frame flux estimator is kept;
+    - T1-06, T1-07, T1-10, T1-16, T1-20 and T1-22 revised.
+  - **Plan:**
+    - SR5 split into SR5a and SR5b; SR7a sized L, provisional; SR7b depends on
+      OF2;
+    - interface-shaping answers moved onto F2, F5 and F6, and Q12 onto P2 and
+      P4;
+    - D9 and D11 revised.
