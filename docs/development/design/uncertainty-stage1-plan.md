@@ -2,7 +2,7 @@
 
 | | |
 | --- | --- |
-| **Status** | Draft, revision 3 (2026-11-07), after review round 2. Codex reviews it in iterations with Claude (review log, §10), and then the maintainer approves it. Work begins after approval, once the instrument examples in MoDaCor-examples run end to end. |
+| **Status** | Draft, revision 4 (2026-11-07). Codex's review round 3 found it ready for the maintainer's approval after small corrections, which this revision makes. **Open before approval:** the maintainer is weighing a reduced Stage 1 scope (review log, §10). Work begins after approval, once the instrument examples in MoDaCor-examples run end to end. |
 | **Normative source** | [Uncertainty propagation specification](uncertainty-propagation-spec.md), §§5–13. This plan only orders and sizes the work. Where the two differ, the specification wins. Questions found while planning or implementing are answered in the specification, under its change control, and recorded in its Appendix B. §6 lists the open ones; none is answered yet. |
 | **Background** | [RFC v8](uncertainty-propagation-rfc-v8.md) for rationale. Stage 0 shipped as R17 of the [code-quality remediation](code-quality-remediation.md). |
 | **Out of scope** | Stage 2 (signed source responses, lineages, fit covariance) and R19 (Q uncertainty and resolution), which depends on Stage 2. Stage 1 must respect the constraints in specification §12. |
@@ -124,19 +124,19 @@ The same arrangement as the code-quality remediation:
 | SB3 | Unary operations and unit conversion | S1-B | S–M | SB2 | planned |
 | SB4 | Output assembly (σ⁻, σ_indep, σ⁺) | S1-B | S | SB2, Q1 | planned |
 | SB5 | Origins, exclusions, bound status and the shared status helpers | S1-B | M | SB2, F1 | planned |
-| SB6 | Reductions and multiplicity consumption | S1-B | M | SB2, SB5, Q1, Q4 | planned |
+| SB6 | Reductions and multiplicity consumption | S1-B | M | SB2, SB4, SB5, Q1, Q4 | planned |
 | SB7a | Indexing and general linear maps (fan-out) | S1-B | M | SB6 | planned |
 | SB7b | Fused interpolation in `SubtractInterpolated1D` | S1-B | M | SB7a, SB5 | planned |
 | SB7c | `ConcatenateDatabundles` (fan-out 1, disjoint origins) | S1-B | S | SB7a, SB5 | planned |
-| SB8 | Declared shared contributions (B2′, `declare_shared`) | S1-B | M | SB1, SB5, Q8 | planned |
+| SB8 | Declared shared contributions (B2′, `declare_shared`) | S1-B | M | SB1, SB4, SB5, SB6, Q8 | planned |
 | SB9a | Fit input preparation | S1-B | M | SB6, SB7b, Q5 | planned |
 | SB9b | Fit results: propagation, origins and status | S1-B | M | SB9a, SB5, Q5 | planned |
 | SB9c | Centroids (`FindCenterOfMass1D`) | S1-B | S–M | SB6, SB5, Q5 | planned |
 | **M1** | **Core checkpoint: SA and SB merged; their acceptance tests pass in one run. Pipelines stay blocked.** | | | | |
 | **N, O** | **Fallback boundary, outputs** | | | | |
-| N1 | SB7 fallback boundary for unaware steps; awareness inventory | S1-B | M | M1, F5, Q9, P3 (D9) | planned |
+| N1 | B7 fallback boundary for unaware steps; awareness inventory | S1-B | M | M1, F5, Q9, P3 (D9) | planned |
 | O1 | State codec and reconstruction | S1-B | M | F4b, SB5, Q10 | planned |
-| O2a | Output assembly, provenance, output selection, public-status guard | S1-B | M | O1, SB4, Q11, P3 (D10) | planned |
+| O2a | Output assembly, provenance, output selection, public-status guard | S1-B | M | O1, SB4, N1, Q11, P3 (D10) | planned |
 | O2b | HDF, Tiled and buffer sink adapters | S1-B | M | O2a | planned |
 | O2c | CSV single-field policy and plot payloads | S1-B | S–M | O2a, SB6 | planned |
 | **M2** | **Internal activation: M1, N1, O1, O2a–c merged. The readiness guard admits internal runs.** | | | | |
@@ -149,7 +149,7 @@ The same arrangement as the code-quality remediation:
 | O3 | Public-status gate verification and final output integration | S1-B/C | S | O2a–c, C1 | planned |
 | **V, DOC, ACT** | **Validation, documentation, activation** | | | | |
 | V1 | Property and Monte Carlo validation | S1-B | M | M2, N3, P4, Q5 | planned |
-| V2 | Memory and provenance benchmarks | S1-B | S–M | M2, F6 | planned |
+| V2 | Memory and provenance benchmarks | S1-B | S–M | M2, C1, F6 | planned |
 | DOC | Public guide regenerated from the specification | S1-DOC | M | M2, C1 | planned |
 | ACT | End-to-end verification and public activation | activation | M | all tasks above (not OPT) | planned |
 | OPT | Scalar `S = ρ·|signal|` storage (optional) | — | M | ACT, V2 | deferred |
@@ -184,11 +184,11 @@ answer to that question (P1).
 | D6 | Chunked processing | Out of scope for activation. With the flag on, chunked planning and direct use of the chunked HDF sink are rejected with a clear error (F2). Chunked support is a follow-up after activation, because it touches layout resolution (`chunk_planning._resolve_output_layout`), the sink's component kinds (`_component_parts`), schema validation, recovery and metadata aggregation. **Pending:** the normative edit to the specification is part of P1. |
 | D7 | Configuration names and nested validation | Follow MoDaCor conventions; fix the names, including nested role and fill mappings, in the specification (P1) before F2 and F5. |
 | D8 | Where measurand identity, spread targets and per-estimate ComponentIds live | In the state class (D2): the object's measurand, `EstimatorTarget` per estimate and spread, and the ComponentIds folded into each estimate. Finalised after Q1–Q3, which can change the structure. |
-| D9 | The fallback boundary for unaware steps (B7) | Applied by the framework around `ProcessStep.execute()`, before `calculate()` runs, so exports made inside `calculate()` already see folded, labelled data. Requirements for N1: (a) **input scope** from the step's dependency contract and the actual `processing_data`, never from `produced_outputs`, which is optional bookkeeping; a wildcard contract folds every Stage 1 object conservatively; (b) **outputs** identified the same way after `calculate()`, including objects a step replaces while returning `None`; (c) **metadata preserved** on reconstructed objects: origins, the worst prior status, coverage, envelope history and provenance, with `legacy_folded` added; (d) **inheritance**: awareness is declared on the class that defines `calculate()`. A subclass that overrides `calculate()` is unaware until it declares otherwise. |
-| D10 | How sinks choose the output alternative | A separate setting, `uncertainty.output_estimate_selection` (by measurand), defaulting to `shared_estimate_selection`, so the two choices are documented as linked but can differ. Envelopes and invalid selections at output follow Q11. **Pending:** the normative edit is part of P1. |
+| D9 | The fallback boundary for unaware steps (B7) | Applied by the framework around `ProcessStep.execute()`, before `calculate()` runs, so exports made inside `calculate()` already see folded, labelled data. Requirements for N1: (a) **input scope** from the step's dependency contract and the actual `processing_data`, never from `produced_outputs`, which is optional bookkeeping; a wildcard contract folds every Stage 1 object conservatively; (b) **outputs** identified the same way after `calculate()`, including objects a step replaces while returning `None`; (c) **metadata preserved** on reconstructed objects: origins, the worst prior status, coverage, envelope history and provenance, with `legacy_folded` added; (d) **inheritance**: awareness is declared on the class that defines `calculate()`. A subclass that overrides `calculate()` is unaware until it declares otherwise; (e) **exports inside `calculate()`**: an unaware step can build a fresh `BaseData` without the fallback metadata and export it before returning. An execution-scoped fallback context therefore carries the conservative status and provenance: F3 defines the context, N1 activates it around preparation and calculation, and O2a applies it to every object a sink writes during that scope, including newly built ones. Input scope comes from the step's processing reads and output scope from its processing writes (wildcards expanded over the actual data); every input is checked before any strict-mode mutation; where exact output dependencies are unknown, outputs get the conservative union of the inputs' metadata. N1 tests a legacy step that builds, exports and replaces an object while returning `None`. |
+| D10 | How sinks choose the output alternative | A separate setting, `uncertainty.output_estimate_selection` (by measurand), defaulting to `shared_estimate_selection`, so the two choices are documented as linked but can differ. Envelopes and invalid selections at output follow Q11. There is no per-sink override at first; P1 records that choice. **Pending:** the normative edit is part of P1. |
 | D11 | How configuration changes interact with reused results | There is no general processing-result cache to key: the server rebuilds the pipeline per request and may reuse `session.processing_data`, and `server.execution.find_dirty_step_ids` compares changed sources and keys only. F7 adds a policy identity: the effective uncertainty configuration is compared before partial-run selection and in dry-run planning, and a mismatch forces a full run; this covers successful runs, rollback and fallback. For reused programmatic steps, a policy change resets preparation (`modify_config_by_dict` covers step configuration only). The raw-source cache in `server/io_utils.py` is unaffected. |
 | D12 | Scalar `S` storage | Deferred to OPT, after dense propagation is validated. It is unsafe as a general rule: for signal `[1, −1]` with `S = ρ·[1, 1]` the mean has nominal value 0 but shared bound `ρ`, which `ρ·|mean|` loses. OPT needs explicit materialisation before cancellation and nonlinear operations. |
-| D13 | Where the §9.2 step-level keys are declared | Defined once, centrally, and exposed through **both** `ProcessStep.effective_config_schema()` (runtime validation) and the merged `ProcessStepDescriber.arguments` (read by the documentation generator). Filtered by declared capabilities, not by awareness alone: `fill` for binary operations, `propagate_to_all_role` for producers, `<operand>_uncertainties_roles` for each declared source operand, `shared_estimate` for steps with uncertain operands, `declare_shared` for steps producing reused measurements. Isolation tests check that building one class's schema never changes another's metadata. The capability declarations themselves are part of F5. |
+| D13 | Where the §9.2 step-level keys are declared | Defined once, centrally, and exposed through **both** `ProcessStep.effective_config_schema()` (runtime validation) and the merged `ProcessStepDescriber.arguments` (read by the documentation generator). Filtered by declared capabilities, not by awareness alone: `fill` for binary operations, `propagate_to_all_role` for producers, `<operand>_uncertainties_roles` for each declared source operand, `shared_estimate` for steps with uncertain operands, `declare_shared` for steps producing reused measurements. Isolation tests check that building one class's schema never changes another's metadata; further tests cover defaults and inherited or overridden capabilities, so that runtime validation, generated documentation and default configuration agree. The capability declarations themselves are part of F5. |
 
 ## 6. Specification questions (P1)
 
@@ -208,7 +208,7 @@ the maintainer.
 | Q8 | **Which deferred geometry sensitivities enter Stage 1.** R16 rows 1–5 (attenuator plate, detector efficiency, flat-plate self-absorption, polarization, Psi) were deferred to Stage 1 shared handling and Stage 2 source responses. Decide each one: required now, or a documented omission that remains; and how related calibration responses combine. | SB8, N4 |
 | Q9 | **The B7 fold with no residual estimates.** Shared entry can leave `S ≠ 0` and an empty estimates mapping; folding "into each estimate" then folds into nothing. Specify a lossless legacy representation or an error, with the target and provenance rules. | N1 |
 | Q10 | **Stage 1 objects outside an active policy.** After reconstruction, `restored + 1` must not silently ignore the object's Stage 1 state. Which operations require an explicit policy, how exact literals are coerced, and what a mixed-state error says. | F3, F4a, O1 |
-| Q11 | **Output envelopes and output selection.** The specification's `envelope_used` describes shared-entry history; an output-only envelope (D10) is new. Define its exported bounds, estimator name and target, label and provenance, and the behaviour for invalid explicit selections and zero eligible estimates at output. | O2a |
+| Q11 | **Output envelopes and output selection.** The specification's `envelope_used` describes shared-entry history; an output-only envelope (D10) is new. Define its exported bounds, estimator name and target, label and provenance, and the behaviour for invalid explicit selections and zero eligible estimates at output. Also: whether `output_estimate_selection` inherits `shared_estimate_selection` wholesale or per measurand, and how an omitted setting differs from an explicitly empty mapping. | O2a |
 
 ## 7. Acceptance-test ownership
 
@@ -261,8 +261,12 @@ Appendix C; not in this repository) and unrounded expected values for the
 §11.2 tests. Build the property-test oracle independently of the
 implementation: it computes first-order truth from explicit coefficient and
 Jacobian matrices, not by repeating the implementation's propagation
-formulas. Completion: the oracle reproduces the published values of T1-01 to
-T1-09 and has unrounded fixtures for every §11.2 test.
+formulas. Truth is a different quantity from the bounds and the independence
+approximation (T1-06: truth ≈ 0.707, σ_indep 0.559, σ⁺ 0.791), and fixtures
+name which one they hold. Completion: the oracle reproduces the published
+truth values of T1-01 to T1-09; numerical tests have unrounded fixtures; status,
+identity, memory and serialisation tests have explicit invariants and expected
+errors.
 
 ### Foundation
 
@@ -320,11 +324,15 @@ reachable: dense `S` and `T` already use it, and nonzero `ek` adds arrays per
 alternative. Re-run after SB2, SB6 and SB7a. If the budget cannot hold, STOP and
 decide with the maintainer.
 
-**F7. Policy identity for reused results.** D11. Compare the effective
-uncertainty configuration before partial-run selection and in dry-run
-planning; force a full run on a mismatch; cover successful runs, rollback and
-fallback; reset the preparation of reused programmatic steps when the policy
-changes.
+**F7. Policy identity for reused results.** D11. The policy identity covers
+the pipeline-level `uncertainty:` block and the effective step-level
+uncertainty settings (fills, roles, selections, declarations). It is compared
+in `ProcessService._prepare_process_execution` before dirty-step selection
+and the no-op branch, with the same decision in dry-run planning; a mismatch
+forces a full run. The identity stays paired with the processing snapshot
+through success, rollback and fallback, so a failed run never leaves
+mixed-policy data eligible for reuse. Reused programmatic steps reset their
+preparation when the policy changes.
 
 ### S1-A
 
@@ -342,7 +350,9 @@ declare semantics and targets:
 Other objects default to `components`. Unit tests per producer (mean and sum
 targets, spreads).
 
-**SA2. Alternatives rules.** §6.2, Q6. Alternatives × alternatives and
+**SA2. Alternatives rules.** §6.2, Q6. SA2 installs the residual-only
+arithmetic path (`est` only) in `BaseData` binary operations; SB2 later adds
+the shared and multiplicity terms to the same path. Alternatives × alternatives and
 alternatives × components, pairwise propagation of `est`, the single-estimate
 fill with `filled_from` and `reject_fill`, the step-level `fill` mapping,
 ComponentId deduplication, and the errors of Q6 before mutation. Owns
@@ -577,3 +587,22 @@ the final version and decides D1–D13 and Q1–Q11.
   into one PR per correction group. Task groups renamed SA and SB (from A and B),
   because B1–B8 are also the specification's rule names; the IDs above in
   this log are the old ones.
+- **(2026-11-07): review round 3** (Codex). Verdict: ready for the
+  maintainer's approval after small corrections; P1–P4 can start. No cycles;
+  every Q blocker reachable; one owner per acceptance test. Corrections: SB6
+  and SB8 need SB4; V2 needs C1; one specification rule renamed by mistake
+  in the N1 row; the SA2/SB2 boundary; D9 must also cover objects built and
+  exported inside `calculate()`; details for D10, F7, D13 and P4. **Revision
+  4** makes all of them (SB8 also depends on SB6, because T1-04 averages).
+- **(2026-11-07): scope question** (Claude, at the maintainer's request).
+  A check of the foundational assumptions on real MOUSE data: Stage 0
+  averages the scalar shared terms (transmission, thickness) down about
+  35-fold per Q bin (0.011 % against 0.395 % when kept fully shared), and the
+  shared term is comparable to the per-point statistical uncertainty (median
+  0.59 %), but the exported `max(poisson, SEM)` leaves the shared terms out
+  altogether. Most of Stage 1's machinery (statuses, origins, coverage,
+  provenance, strict mode) supports the guaranteed-bounds claim rather than
+  the numbers users see, and Stage 2 replaces `S`, `T` and `ek`. Claude
+  proposed a reduced scope as an option: declared shared scale terms,
+  propagated linearly and reported separately, with the per-point uncertainty
+  kept statistical. The maintainer decides before approving this plan.
