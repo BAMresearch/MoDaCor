@@ -2,62 +2,77 @@
 
 | | |
 | --- | --- |
-| **Version** | 1.0-draft, 2026-11-01 |
-| **Status** | Normative once merged. Defines required behaviour for Stage 0 and Stage 1. Not yet implemented. |
-| **Basis** | RFC v8, agreed 2026-11-01 (§0 checklist P0, A1–A4, B1–B9, C1–C4, D1–D3), plus clarification **SC-1** (estimator selection at the shared-bound boundary, §6.1) |
-| **Reference implementation** | `stage1_bound.py`, a standalone mathematical prototype of §6. Its numbers are the expected values in §11. |
-| **Change control** | Changes to Stage 0/1 behaviour are made in this document. The RFC remains the evidence and rationale record and is not revised further. Spec-level decisions that the RFC left open are listed in Appendix B. |
+| **Version** | 2.0-draft, 2026-11-07 |
+| **Status** | Stage 0 (§4) is normative and implemented (v1.15.0, R17). Stage 1 (§§5–10) was **redefined on 2026-11-07** and is a draft for review: not normative until the maintainer approves it, after the open questions in Appendix A are answered. |
+| **Basis** | RFC v8, agreed 2026-11-01, in particular its Stage 2A (shared scalar sources, §7.1), anchor-factored responses (§7.4) and the advice to export multiplicative sources as nuisance parameters (§5, Peelle's puzzle); and the scope decision of 2026-11-07 (Appendix B). |
+| **Change control** | Changes to Stage 0/1 behaviour are made in this document. The RFC remains the evidence and rationale record and is not revised further. Decisions are listed in Appendix B; the superseded Stage 1 design is described in Appendix C. |
 
 The key words **MUST**, **MUST NOT**, **SHOULD**, **SHOULD NOT** and **MAY** are used as in RFC 2119/8174.
 
-All uncertainties are absolute one-standard-deviation (1σ) values in the units of their signal, broadcastable to the signal shape, unless explicitly marked as a descriptive spread.
+All uncertainties are absolute one-standard-deviation (1σ) values in the units of their signal, broadcastable to the signal shape, unless explicitly marked as a descriptive spread. Source responses (§6) are signed.
 
 ---
 
 ## 1. Scope
 
-**In scope:**
-- the `BaseData` uncertainty representation;
-- binary, in-place and unary arithmetic;
-- `copy`, `indexed` and unit conversion;
-- reductions and linear maps;
-- uncertainty-producing modules;
-- `CombineUncertainties` and `CombineUncertaintiesMax`;
-- sinks;
-- pipeline configuration keys;
-- statuses;
-- acceptance tests;
-- documentation gates.
+**Stage 1 delivers:**
 
-**Out of scope:** Stage 2, meaning signed source responses, statistical lineages and fit-covariance partitioning. §12 lists the constraints Stage 1 must respect so that Stage 2 is not blocked; it introduces no Stage 2 behaviour.
+1. **Semantic fixes.** Descriptive spreads are separated from standard
+   uncertainties; component combination and the selection of the exported
+   estimate are explicit (§5).
+2. **Declared shared scalar sources.** Thickness, transmission, flux, exposure
+   time and calibration against external primary or secondary standards keep
+   their identity and signed sensitivity through supported corrections and
+   reductions (§6). This includes scalars derived from shared elementary
+   measurements: a transmission and a flux that use the same direct-beam
+   measurement, a thickness derived from absorption (§6.4).
+3. **Separate export.** Statistical uncertainty and the response to each
+   shared source are exported separately, with enough information for
+   downstream nuisance-parameter or covariance treatment (§8).
+4. **Explicit limits.** Correlations that Stage 1 does not handle are flagged,
+   never silently ignored (§7).
+5. **Validation** against representative measurement workflows (§11.2).
+
+For a set of independent shared sources, the first-order covariance of an
+output is
+
+  C = diag(v_stat) + G Gᵀ,
+
+where `v_stat` holds the statistical variances and each column of `G` is the
+signed response to one source. No dense covariance matrix is stored.
+
+**Out of scope for Stage 1**, each a later capability (§12): statistical
+lineages (one measured array, such as a background or an empty cell, reused in
+several branches); statistical correlation created by interpolation or
+resampling; reuse of fit inputs; per-pixel geometry calibration sources
+(distance, wavelength, pixel pitch); Q resolution (R19); and the generic
+bounds framework of the superseded Stage 1 design (Appendix C).
 
 ## 2. Principles
 
 | ID | Principle |
 | --- | --- |
 | **P0** | **No backward compatibility.** Uncertainty handling may change between releases without compatibility layers, deprecation adapters, legacy views or bit-identical outputs. Release notes state each change. Earlier results are reproduced by running the earlier release. |
-| **P1** | **No silent loss.** No operation silently discards a nonzero uncertainty contribution. |
-| **P2** | **Identity per realisation.** An elementary identity names a realisation of an uncertain quantity (this thickness measurement, this background acquisition). It never names a storage path, key name, shape or broadcast pattern. Paths and broadcasting MAY trigger conservative routing (§6.1); they MUST NOT establish independence or common identity. |
-| **P3** | **Non-overlap.** Each elementary contribution is held in exactly one representation. In Stage 1 that is one of `est`, `ek` or `S`/`T`. Moving a contribution between representations removes it from the source representation. |
-| **P4** | **Conditional claims only.** Stage 1 bounds are first-order and conditional on the declared stochastic model and the eligibility rules (§6.8). Nothing in Stage 0 or 1 is described as correlation-correct. |
+| **P1** | **No silent loss.** No operation silently discards a nonzero uncertainty contribution or a source response. |
+| **P2** | **Identity per realisation.** A source identity names a realisation of an uncertain quantity (this thickness measurement, this direct-beam measurement, this certified reference value). It never names a storage path, key name, shape or broadcast pattern. |
+| **P3** | **Non-overlap.** Each elementary contribution is held in exactly one representation: a statistical estimate (elementwise independent noise) or a source response. Turning a contribution into a source removes it from the estimates. |
+| **P4** | **First order, declared model.** Propagation is first order. It is exact for linear operations, and correct for the stochastic model that the declarations describe. Correlations outside that model are flagged (§7). |
+| **P5** | **Keep information until export.** Source responses are not collapsed into a single σ before export; the downstream analysis decides how to combine them. |
 
 ## 3. Terminology
 
 | Term | Definition |
 | --- | --- |
-| **Estimate** | A named σ array stored on a `BaseData`. |
+| **Estimate** | A named σ array stored on a `BaseData` that describes statistical, elementwise independent noise. |
 | **Estimator target** | The pair `(measurand, statistic)` an estimate describes. `measurand` is a free-text quantity name (e.g. `intensity`, `Q`); `statistic ∈ {standard_uncertainty, descriptive_spread}`. |
 | **Alternative estimates** | Two or more estimates on one `BaseData` with the same target and `statistic = standard_uncertainty`, produced by competing statistical models (e.g. `Poisson`, `SEM`). They are compared or selected, never added in quadrature. |
-| **Independent component** | A contribution known to be uncorrelated with everything else in the estimate it joins. It is folded in quadrature exactly once. |
+| **Independent component** | A statistical contribution known to be uncorrelated with everything else in the estimate it joins. It is folded in quadrature exactly once. |
 | **Descriptive spread** | A dispersion of values (e.g. the STD of Q values in a bin, or the STD of intensities). It is not a standard uncertainty and is never an alternative. |
-| **Residual `est`** | The part of an estimate whose elementary latents reach exactly one element and are not shared. |
-| **Multiplicity class `ek`, `k`** | The residual part whose latents reach up to `k` elements, created by many-to-many operators (§6.5). |
-| **Shared bound `S`** | An unsigned array bounding the 2-norm of all shared contributions, propagated linearly. |
-| **Independence approximation `T`** | The same contributions as `S`, propagated in quadrature, with no `√k`. |
-| **Fan-out** | The largest number of output elements that any single input element contributes to in an operator. |
-| **Origin** | The elementary identity of an ingested array-valued measurement whose noise a `BaseData` depends on. |
-| **Bracket** | `[σ⁻, σ⁺]`, the first-order bounds on the standard uncertainty under the declared model (§6.7). |
-| **Strict / permissive mode** | Pipeline-level behaviour for ineligible situations: strict raises, permissive labels and warns (§9). |
+| **Source** | One elementary uncertain quantity with a stable identity (§6.1), shared by every element and branch it affects: a thickness measurement, a direct-beam measurement, a certified reference value, a fitted parameter combination. |
+| **Response** | The signed first-order change of a value caused by a one-σ change of a source: `g_s = (∂y/∂p_s) σ_s`, in the units of `y`. Responses to the same source add linearly. |
+| **Derived scalar** | A scalar computed from sources (a transmission from two beam measurements, a thickness from a transmission and an attenuation coefficient). It carries a response to each source it depends on. |
+| **Anchor** | An immutable array shared by several responses. A response is stored as `Σ_j c_j · A_j`, with few anchors and scalar coefficients, so that memory grows with the number of anchors, not the number of sources (§6.2). |
+| **Flag** | A label for a correlation that Stage 1 does not handle (§7). |
 
 ---
 
@@ -86,7 +101,7 @@ Stage 0 keeps the representation `BaseData.uncertainties: dict[str, ndarray]` an
 | R0.1 | A mapping containing `propagate_to_all` together with any other key is **mixed**. A mixed mapping MUST raise `ValueError` before any mutation. |
 | R0.2 | Validation MUST run at construction, at every binary, in-place and unary operation, in `indexed`, `copy` and `to_units`, in `combine_uncertainty_keys`, and in every uncertainty-producing module. Constructor-only validation is insufficient, because the mapping is mutable. |
 | R0.3 | `combine_uncertainty_keys` MUST reject `propagate_to_all` as a source key and MUST NOT create a mixed mapping. |
-| R0.4 | **Producer transition (Stage 0 only).** A producer adding one or more named estimates `X₁…Xₙ` in one call to a `BaseData` whose only key is `propagate_to_all` MUST fold the **same original** global term into **each** new estimate in quadrature: `σ_Xᵢ ← hypot(σ_Xᵢ,new, σ_global)`. This is the same as the binary rule G∘N (§4.3), where the global term contributes to every named key. All folded estimates MUST be computed first and then installed by replacing the mapping with `{X₁: σ_X₁, …, Xₙ: σ_Xₙ}` in one assignment, with `propagate_to_all` removed; no intermediate or mixed mapping is ever visible. One INFO log per call lists the folded keys as a *legacy fold*. A later producer call that adds a key to an already-named mapping performs no fold, because the global term no longer exists separately. That key therefore lacks the global contribution; this is a documented Stage 0 limitation, resolved in Stage 1 (§6.9). |
+| R0.4 | **Producer transition (Stage 0 only).** A producer adding one or more named estimates `X₁…Xₙ` in one call to a `BaseData` whose only key is `propagate_to_all` MUST fold the **same original** global term into **each** new estimate in quadrature: `σ_Xᵢ ← hypot(σ_Xᵢ,new, σ_global)`. This is the same as the binary rule G∘N (§4.3), where the global term contributes to every named key. All folded estimates MUST be computed first and then installed by replacing the mapping with `{X₁: σ_X₁, …, Xₙ: σ_Xₙ}` in one assignment, with `propagate_to_all` removed; no intermediate or mixed mapping is ever visible. One INFO log per call lists the folded keys as a *legacy fold*. A later producer call that adds a key to an already-named mapping performs no fold, because the global term no longer exists separately. That key therefore lacks the global contribution; this is a documented Stage 0 limitation, resolved in Stage 1 (§5.4). |
 | R0.5 | A global-only mapping MAY remain on the working signal until a named estimate is introduced. |
 
 ### 4.3 Binary key resolution
@@ -131,346 +146,210 @@ The tests are listed in §11.1.
 
 ---
 
-## 5. Stage 1 data model
 
-### 5.1 Per-`BaseData` uncertainty state
+## 5. Stage 1: semantics
 
-| Field | Type | Meaning |
-| --- | --- | --- |
-| `uncertainty_semantics` | `"alternatives" \| "components"` | Default `"components"` for objects not created by a declaring producer (correction factors, geometry, arbitrary arrays). |
-| `estimates` | `dict[str, ndarray]` | Under `alternatives`: the residual `est_k` per alternative `k`. Under `components`: the component keys. The reserved name `propagate_to_all` remains the model-agnostic single estimate (§4.2). |
-| `estimate_targets` | `dict[str, EstimatorTarget]` | Required for every estimate under `alternatives`. |
-| `spreads` | `dict[str, ndarray]` | Descriptive spreads with their targets. They are never entered into brackets, `S`/`T` or selection. |
-| `ek` | `dict[str, ndarray]` | Multiplicity class per alternative; absent means zero. |
-| `k` | `int ≥ 1` | One multiplicity per `BaseData`, the maximum over alternatives. |
-| `S`, `T` | `ndarray \| None` | Shared bound and independence approximation. Each is a single array shared by all alternatives; `None` means zero. An implementation MAY store `S = ρ·|signal|` with a scalar `ρ` while every shared contribution is multiplicative. |
-| `origins` | `dict[ElementaryId, set[{"residual", "shared", "fit"}]]` | Origins the object depends on, and through which channel. |
-| `bound_status` | `valid_for_declared_model \| not_guaranteed \| legacy_folded` | Combination is worst-of: `legacy_folded` > `not_guaranteed` > `valid_for_declared_model`. |
-| `envelope_used` | `bool` | True once any envelope entry (§6.1, SC-1 permissive fallback) has entered this object's `S`/`T` history. It is sticky. |
-| `coverage` | `exact \| quantified \| unquantified` | Input coverage (§7). |
-| `provenance` | list of records | Component folds, selections, producer transitions, B7 events and fills (§8.3). |
+### 5.1 What the estimates mean
 
-All fields MUST survive `copy`, `indexed`, unit conversion, unary operations and serialisation.
-
-### 5.2 Estimator targets
-
-- **Declaration.** Every producer of an estimate under `alternatives` MUST declare `EstimatorTarget(measurand, statistic)`.
-  - `PoissonUncertainties`: `(signal measurand, standard_uncertainty)`.
-  - Scatter SEM of a reduced intensity: `(intensity, standard_uncertainty)`.
-  - Scatter STD of intensities or of Q values: `descriptive_spread`, stored in `spreads`.
-- **Eligibility.** An estimate is *eligible* as an alternative of a `BaseData` only if its `statistic` is `standard_uncertainty` and its `measurand` equals that object's measurand.
-- **Compatible targets.** `CombineUncertaintiesMax` and output selection MUST reject inputs with incompatible targets.
-
-### 5.3 Elementary identities
-
-`ElementaryId = (kind ∈ {component, origin, source, lineage}, uid, label, created_by)`. `uid` is a UUID4 string, `label` is human-readable, and `created_by` is the step ID.
-
-- Issuance:
-  - An origin ID is issued **per load event** of an array-valued measurement.
-  - A component ID is issued per declared independent component.
-  - A source ID is issued per declared shared contribution.
-  - None is ever derived from a path (P2).
-- The kinds `source` and `lineage` are reserved for Stage 2. Stage 1 issues `origin` and `component`, and MAY issue `source` for declared shared contributions as provenance only.
-- IDs MUST be serialised and MUST round-trip unchanged.
-
----
-
-## 6. Stage 1 operator rules
-
-### 6.1 Entry into `S`/`T` and estimator selection (rules B1, B2, B2′, and SC-1)
-
-A contribution **enters `S`/`T`** in three cases:
-
-| Rule | Case |
-| --- | --- |
-| **B1** | Ingestion of a size-1 `BaseData` (a scalar parameter). |
-| **B2** | An operand whose *signal* broadcasts in a binary operation (fewer elements than the output; full or partial broadcast). |
-| **B2′** | A producer-declared shared contribution: response magnitudes from thickness, transmission or μ-derived factors and from geometry jitters, or the estimates of a measurement declared as reused (§6.8, E1). |
-
-The entering σ (`σ_entry`) is determined as follows:
-
-1. **Components.** If the operand's semantics is `components`, `σ_entry` is the quadrature sum of its declared independent component keys. No selection takes place.
-2. **Eligible estimates.** If the semantics is `alternatives`, the eligible estimates are those with a matching standard-uncertainty target (§5.2). Descriptive spreads are never eligible.
-3. **Sole eligible estimate.** If exactly one estimate is eligible, it is selected; the provenance source is `sole_eligible`.
-4. **Two or more eligible estimates.** An **explicit selection is required**, taken from the first of:
-   1. the step-level configuration `shared_estimate: {<operand role>: <estimate name>}`;
-   2. the pipeline-level `uncertainty.shared_estimate_selection: {<measurand>: <estimate name>}`.
-
-   The selected estimate MUST exist and MUST be eligible; otherwise the operation raises `ValueError` in both modes.
-5. **No selection.**
-   - In **strict mode** the operation MUST raise before mutation.
-   - In **permissive mode** the envelope MAY be used: `σ_entry` is the element-wise maximum of the eligible estimates. The receiving object gets `envelope_used = true`, and a warning is logged. An envelope entry MUST NOT be labelled as a candidate-specific independence approximation (§8.2).
-   - An envelope entry does not change `bound_status`, because `S` then bounds every eligible choice.
-6. **Multiplicity class.** For a selected alternative `k*`, `σ_entry = hypot(est_k*, ek_k*)`.
-7. **Entering.**
-   - The operand's residual leaves `est`/`ek`.
-   - `S_eff = sqrt(σ_entry² + S_op²)` and `T_eff = sqrt(σ_entry² + T_op²)`.
-   - For B2′ response magnitudes, `σ_entry` is the declared magnitude.
-8. **Provenance.** Every entry records the operand's origins, the available and eligible estimates with their targets, the selected estimate (or `None`), and the source (`explicit_step`, `explicit_pipeline`, `sole_eligible`, `components`, `envelope`).
-
-The selection at the boundary is final for that contribution. Selecting the receiving object's own alternative later does not change it.
-
-### 6.2 Binary operations (B3)
-
-**Semantics combination** (applied after §6.1 for any broadcast operand):
-
-| Left | Right | Rule |
-| --- | --- | --- |
-| alternatives | alternatives | Table below |
-| alternatives | components (either order, non-broadcast) | The components operand's declared independent keys are combined in quadrature and folded **once** into each alternative. ComponentIds are recorded per estimate. A ComponentId already present in an estimate raises `ValueError`. Result: `alternatives`. |
-| components | components | Stage 0 rules (§4.3). Result: `components`. |
-
-**Alternatives rules:**
-
-| Left estimates | Right estimates | Result |
-| --- | --- | --- |
-| ∅ | ∅ | ∅ |
-| `K` | ∅ (either order) | `K` |
-| `propagate_to_all` | ∅ (either order) | `propagate_to_all` |
-| `propagate_to_all` | `K` (either order) | `K`; the wildcard term contributes to each |
-| `propagate_to_all` | `propagate_to_all` | `propagate_to_all` |
-| `K` | `K` (identical sets) | pairwise |
-| `K` | `{k'}`, a single estimate (either order) | `K`; `k'` fills every alternative; `filled_from` is recorded; strict mode MAY reject via `uncertainty.reject_fill: true` |
-| `K₁` | `K₂`, two or more each, sets differ | `ValueError`, unless the step configures an explicit `fill` mapping |
-| mixed wildcard | any | `ValueError` before mutation |
-
-**Propagation,** with `f_A` and `f_B` the partial derivatives:
-
-- `est_R,k = hypot(|f_A| est_A,k, |f_B| est_B,k)`;
-- `ek_R,k` likewise;
-- `k_R = max(k_A, k_B)` over the operands with nonzero `ek`;
-- `S_R = |f_A| S_A + |f_B| S_B`;
-- `T_R = hypot(|f_A| T_A, |f_B| T_B)`;
-- origins are the union of both operands' origins; status follows §6.8.
-
-### 6.3 Unary operations (B4)
-
-`est_k ← |f'| est_k`, `ek_k ← |f'| ek_k`, `S ← |f'| S`, `T ← |f'| T`. `k` is unchanged, and the input is not mutated (I0.9).
-
-### 6.4 Reductions (B5)
-
-This applies to a weighted mean, sum or integral with **fixed** coefficients `w_i` (weights, masks and NaN omission), where each input element contributes to at most one output element:
-
-- `est_k ← sqrt(Σ w_i² est_k,i²) / |Σ w_i|`;
-- `S_lin = Σ |w_i| S_i / |Σ w_i|` and `T_q = sqrt(Σ w_i² T_i²) / |Σ w_i|`;
-- for sums and integrals, these formulas and the `est` formula above apply without the denominator `|Σ w_i|`;
-- **B6c consumption** of `ek`, if present: `S ← hypot(S_lin, √k · q_k)` and `T ← hypot(T_q, q_k)`, where `q_k = sqrt(Σ w_i² ek_k,i²) / |Σ w_i|`;
-- afterwards `ek ← 0` and `k ← 1`.
-
-Further requirements:
-
-- **Scatter estimators** create new alternatives (SEM) or spreads (STD) with declared targets. Their name collision policy is unchanged (default: error).
-- **Data-dependent weights, masks or bin membership** set `bound_status = not_guaranteed` (E4), unless the operator declares the dependence handled.
-
-### 6.5 Linear maps and indexing (B6)
-
-Every operator that can combine, duplicate or redistribute elements MUST declare its fan-out `f` (an integer) or `None` (unknown).
-
-| Rule | Operator | `est` | `ek` | `S` / `T` |
-| --- | --- | --- | --- | --- |
-| **B6a** | Pointwise transform, unique indexing, permutation, unit conversion, linear map with `f = 1` | first-order law (exact marginal) | consumed (B6c) if the map combines elements, otherwise kept with `k` | `|C|·S`; `T` in quadrature |
-| **B6b** | Linear map with `f > 1` (interpolation, smoothing, overlapping bins, resampling) | moves into `ek` as the quadrature marginal; `est ← 0`; `k ← f` | consumed first (B6c) | `|C|·S`; `T` in quadrature |
-| **B6b-idx** | Repeated indexing with maximum repeat `r` | `ek ← hypot(est, ek)`; `est ← 0` | `k ← k·r` | indexed |
-| **B6c** | Consumption, whenever elements of `ek` are combined | — | `ek ← 0` | `S ← hypot(S_lin, √k · quad(ek))`; `T ← hypot(T_q, quad(ek))` |
-| **B6d** | Fan-out `None` | — | — | `bound_status ← not_guaranteed`; strict mode raises |
-
-**Operators in the current code base** that MUST declare fan-out:
-
-| Operator | Fan-out |
-| --- | --- |
-| `SubtractInterpolated1D`, linear mode | computed from the remap coefficients |
-| `SubtractInterpolated1D`, nearest mode | repeated indexing (B6b-idx) |
-| The interpolation in `FindScaleFactor1D.prepare_scale_fit_data` | computed |
-| `BaseData.indexed` with advanced indices | repeat count |
-| `ConcatenateDatabundles` | 1; operands must have disjoint origins, otherwise E2 |
-| `ReduceDimensionality`, `IndexedAverager`, `Integrate1D` | B5, `f = 1` |
-
-### 6.6 Modules without Stage 1 support (B7)
-
-A module that is not Stage 1-aware and receives a `BaseData` with `S`, `T` or `ek` nonzero:
-
-- **Permissive mode:** folds them into each estimate (`sqrt(est² + ek² + S²)`), sets `S = T = ek = 0`, sets `bound_status = legacy_folded`, and warns once per step.
-- **Strict mode:** raises.
-
-Every in-repo module MUST be Stage 1-aware at public activation, so B7 is reached only by external modules.
-
-### 6.7 Output assembly (B8)
-
-For each alternative `k`:
-
-| Quantity | Formula |
-| --- | --- |
-| Lower bound | `σ⁻_k = hypot(est_k, ek_k)` |
-| Independence approximation | `σ_indep,k = sqrt(est_k² + ek_k² + T²)` |
-| Upper bound | `σ⁺_k = sqrt(est_k² + ek_k² + S²)` |
-
-The normative claim, made only when `bound_status = valid_for_declared_model`, is that at first order `σ⁻_k ≤ σ_true,k ≤ σ⁺_k` and `σ⁻_k ≤ σ_indep,k ≤ σ⁺_k`, where `σ_true` is the standard uncertainty under the declared stochastic model, with the estimates selected per §6.1.
-
-### 6.8 Origin tracking, exclusions and status
-
-**Origin tracking:**
-
-- Origins propagate as a union through every operation.
-- A fitted parameter carries the origins of every fit input with channel `fit`.
-- A binary operation sets `bound_status = not_guaranteed` on its result when its operands share an origin through `residual` (`est`/`ek`) on at least one side, or through `fit` on either side.
-- Sharing only through `shared` on both sides is permitted.
-
-**Exclusions:**
-
-| ID | Situation | Required behaviour |
-| --- | --- | --- |
-| E1 | Reuse of a full-shape measurement held in separate objects | Not detectable. Users MUST declare the measurement shared (`declare_shared`, §9.2) or stack the series so the measurement broadcasts. The documentation MUST show this case. |
-| E2 | The same value reaching an output by two paths (`a − a`, recombination with an input) | `not_guaranteed` |
-| E3 | Fitted parameters applied to data that entered the fit | `not_guaranteed` |
-| E4 | Data-dependent weights, masks or bins | `not_guaranteed` |
-| E5 | Nonlinearity beyond first order | documented; no status change |
-| E6 | Many-to-many operator with unknown fan-out | B6d |
-| E7 | Uncovered or misspecified stochastic model | reported through coverage and model status (§7); no bound status change |
-
-In strict mode, any result that becomes `not_guaranteed` or `legacy_folded` raises at the operation that caused it.
-
-### 6.9 Producer transitions from `propagate_to_all` (Stage 1)
-
-A producer introducing a named estimate into a `BaseData` whose only key is `propagate_to_all` MUST resolve the wildcard's declared role (`propagate_to_all_role`, §9.2) before any mutation:
-
-| Role | Action |
-| --- | --- |
-| `independent_component` | Fold once into each new estimate with a new ComponentId, and remove the wildcard. |
-| `alternative` | Keep it as a separately named alternative; a non-colliding name and a target are required. No quadrature. |
-| `shared_correction` | Transfer it to `S`/`T` per §6.1 B2′ and remove it from the estimates. |
-| undeclared | Permissive: legacy fold (R0.4) with `bound_status = legacy_folded`. Strict: raise before mutation. |
-
-No transition may expose a mixed mapping.
-
-### 6.10 Combination modules
-
-- `CombineUncertainties` (quadrature) constructs an alternative from **declared independent components**. Applied to `alternatives`, it raises.
-- `CombineUncertaintiesMax` selects among alternatives with compatible targets. Applied to `components`, or to incompatible targets, it raises.
-- Neither module may combine `propagate_to_all` or create a mixed mapping.
-
----
-
-## 7. Coverage and model completeness (S1-C)
+Under Stage 1 the `uncertainties` mapping of a `BaseData` holds statistical
+estimates only: alternatives with declared targets, or independent components
+awaiting combination. Shared contributions are sources (§6) and MUST NOT also
+appear in the mapping (P3).
 
 | ID | Requirement |
 | --- | --- |
-| C7.1 | Input coverage is `exact`, `quantified` or `unquantified`. Arithmetic literals and explicit exact Pint quantities are `exact`. |
-| C7.2 | Data loaded through an IO source is `unquantified` unless an uncertainty source is configured for it, in which case it is `quantified`. |
-| C7.3 | Module-constructed values declare their coverage. Masks, pixel indices, bin edges and fit diagnostics are `exact`. Deterministic factors computed from geometry inherit their inputs' coverage. |
-| C7.4 | Coverage propagates as worst-of (`unquantified` > `quantified` > `exact`). Arithmetic never converts `unquantified` to `exact`. |
-| C7.5 | Model completeness is **one pipeline-level field**, `uncertainty.model_completeness ∈ {not_assessed, incomplete, declared_complete}`, default `not_assessed`. `declared_complete` requires `uncertainty.model_reference` (free text naming where the model is documented). The field is written to every output and is not propagated per object. |
+| S1.1 | Every `BaseData` has `uncertainty_semantics ∈ {alternatives, components}`. Objects not created by a declaring producer (correction factors, geometry, arbitrary arrays) default to `components`. |
+| S1.2 | Every producer of an estimate under `alternatives` MUST declare its target: `PoissonUncertainties` `(signal measurand, standard_uncertainty)`; the scatter estimators of `ReduceDimensionality` and `IndexedAverager` `(intensity, standard_uncertainty)` for the uncertainty of a mean or sum. |
+| S1.3 | A scatter STD of intensities or of coordinates is a descriptive spread. It is stored in a separate `spreads` mapping with its target, and MUST NOT be selectable, combined with estimates, or exported as an uncertainty. |
+| S1.4 | The target, semantics and spreads survive `copy`, `indexed`, unit conversion, unary operations and serialisation. |
 
----
+### 5.2 Binary operations on estimates
 
-## 8. Outputs and sinks
-
-### 8.1 Named fields
-
-Sinks that can store auxiliary fields MUST write:
-
-| Field | Content |
-| --- | --- |
-| `statistical_uncertainty` | `σ⁻` of the selected alternative |
-| `uncertainty_lower_bound` | `σ⁻` |
-| `uncertainty_upper_bound` | `σ⁺` |
-| `shared_uncertainty_bound` | `S` |
-| `independence_approximation` | `σ_indep` |
-| `uncertainty_bound_status` | §5.1 values |
-| `uncertainty_estimator` | the selected alternative's name and target |
-| `uncertainty_coverage` | §7 |
-| `uncertainty_model_completeness` | §7 |
-
-`σ⁺` MUST NOT be written or described as an ordinary 1σ estimate.
-
-### 8.2 Single-field formats
-
-Formats with one mandatory uncertainty field (NXcanSAS `Idev`, three-column ASCII) use `uncertainty.single_field_policy`:
-
-| Policy | Value written | Label |
+| Left | Right | Rule |
 | --- | --- | --- |
-| `independence_approximation` **(default)** | `σ_indep` | `independence_approximation_v1`; if `envelope_used`, `envelope_approximation_v1` |
-| `upper_bound_as_conservative_proxy` | `σ⁺` | `upper_bound_conservative_proxy_v1`; allowed only with `bound_status = valid_for_declared_model` |
-| `strict_requires_stage2` | — | export fails |
+| alternatives | alternatives, identical key sets | pairwise |
+| alternatives | a single estimate (either order) | that estimate fills every alternative; `filled_from` is recorded |
+| alternatives | two or more estimates, sets differ | `ValueError` before mutation, unless the step configures an explicit `fill` mapping |
+| alternatives | components (either order) | the components are combined in quadrature and folded **once** into each alternative; their component identities are recorded per estimate, and folding a component twice raises `ValueError` |
+| components | components | Stage 0 rules (§4.3) |
 
-The label and policy MUST be written to the file's provenance, or to a consistently named side file if the format has no metadata slot; strict export fails if neither is possible. `σ_indep` is not bit-identical to pre-Stage-1 releases (P0).
+Statistical propagation keeps the Stage 0 formulas: first order, operands
+independent.
 
-### 8.3 Provenance record
+### 5.3 Combination and selection
 
-Each output carries:
+| ID | Requirement |
+| --- | --- |
+| S1.5 | `CombineUncertainties` builds one alternative from declared independent components, with a configured target, and records their identities. Applied to alternatives it raises. |
+| S1.6 | `CombineUncertaintiesMax` builds a conservative alternative from alternatives with compatible targets. Applied to components, or to mismatched targets, it raises. |
+| S1.7 | Neither module combines `propagate_to_all` or creates a mixed mapping. |
+| S1.8 | The estimate exported as the statistical uncertainty (§8) is selected explicitly per measurand (`uncertainty.export_estimate`, §9), or implicitly when exactly one eligible estimate exists. Otherwise export raises. |
 
-- the selected alternative and the selection policy;
-- every shared-entry record (§6.1, item 8);
-- component folds with their ComponentIds;
-- `filled_from` records;
-- producer transitions;
-- B7 events;
-- origins, with labels;
-- the configuration of `uncertainty.*`;
-- the MoDaCor version and commit.
+### 5.4 Producer transitions from `propagate_to_all`
 
-### 8.4 Public status gate
+A producer that introduces a named estimate into a `BaseData` whose only key
+is `propagate_to_all` resolves the wildcard's declared role
+(`propagate_to_all_role`, §9) before any mutation:
 
-A sink MUST NOT write `valid_for_declared_model` publicly unless S1-C is active and the coverage and model-completeness fields are present in the same output (§10).
+| Role | Action |
+| --- | --- |
+| `independent_component` | Fold once into each new estimate with a new component identity, and remove the wildcard. |
+| `alternative` | Keep it as a separately named alternative with a target. |
+| `source` | Turn it into a declared source (§6.3) and remove it from the estimates. |
+| undeclared | The Stage 0 legacy fold (R0.4), with the flag `legacy_fold` (§7). |
 
----
+No transition may expose a mixed mapping.
+
+## 6. Stage 1: shared scalar sources
+
+### 6.1 Sources
+
+| ID | Requirement |
+| --- | --- |
+| S2.1 | A source has an identity `(uid, label, created_by)`, with `uid` a UUID4 string, plus metadata: `kind ∈ {thickness, transmission, flux, exposure_time, calibration, attenuation_coefficient, beam_measurement, fit_parameter, other}`, the value and σ of the quantity with units, its `origin ∈ {declared, derived, repetition_covariance, fit}`, and an optional `external_reference`. |
+| S2.2 | Identities are issued per realisation (P2): per measurement, per fit, per certified value. They are never derived from a path. |
+| S2.3 | `external_reference` names a realisation outside the run, such as the certificate of a calibration standard. Two runs that declare the same external reference refer to the same source, so that downstream analysis can combine samples calibrated with one standard. |
+| S2.4 | Each run keeps a source table of every source issued or referenced. It is exported (§8). |
+
+### 6.2 Responses on `BaseData`
+
+| ID | Requirement |
+| --- | --- |
+| S2.5 | A `BaseData` carries `responses: dict[source uid → response]`. A response is signed, in the units of the signal and broadcastable to it. An absent source has response zero. |
+| S2.6 | A response is stored as a linear combination of anchors, `g = Σ_j c_j A_j`: immutable arrays shared between responses and objects, with scalar (or small) coefficients. A scalar `BaseData` has scalar responses. Materialising a response into its own array is allowed but MUST NOT be required by any rule in §6.5. |
+| S2.7 | Responses survive `copy`, `indexed`, unit conversion, unary operations and serialisation, and follow the alias-safety and compute-then-install rules of Stage 0 (I0.7, I0.8, S0.3–S0.5). |
+
+### 6.3 How sources enter
+
+| ID | Route | Requirement |
+| --- | --- | --- |
+| S2.8 | **Declared** | A step's uncertainty source for a size-1 operand (`<operand>_uncertainties_sources`) becomes a source by default, with the declared `kind`; `<operand>_uncertainties_roles` (§9) can declare it `statistical` instead. An array-valued operand's uncertainties are statistical by default. The scalar's response is `+σ`. |
+| S2.9 | **Derived** | Arithmetic between scalars that carry responses produces a derived scalar with the exact first-order responses of §6.5. Transmission, flux and thickness computed in the pipeline from their elementary measurements therefore share those measurements automatically (§6.4). |
+| S2.10 | **Repetition covariance** | A joint reduction over a declared repetition axis of several scalar quantities measured in the same repetitions (for example transmission, flux and thickness per repetition) produces their means. Its sources are the factorised covariance of the means: the eigenvectors of the sample covariance divided by the number of repetitions, giving at most `min(m, n − 1)` sources for `m` quantities and `n` repetitions. The quantities' own SEMs are not kept as estimates (P3). |
+| S2.11 | **Fit** | A fit that reports a parameter covariance (`FindScaleFactor1D`) exports its parameters as sources: one per column of a factor of that covariance (Cholesky or eigen), with `origin = fit`. |
+| S2.12 | **External standard** | A calibration factor against a primary or secondary standard carries the certified uncertainty of the standard as a source with an `external_reference`, plus the sources and statistics of the standard's own measurement. |
+
+### 6.4 Shared measurements
+
+Normalisation quantities are often derived from the same measurements:
+
+- a transmission `T = F_s / F_0` and a flux `F = F_0` share the direct-beam
+  measurement `F_0`. In the product `F · T = F_s` its contribution cancels
+  exactly;
+- a thickness derived from absorption, `d = −ln(T) / μ`, shares every source
+  of `T`. In `I / (T · d) = I μ / (−T ln T)` the relative response to the
+  transmission sources is `−(1 + 1/ln T)` times their relative response in
+  `T`. It vanishes at `T = 1/e`, the usual optimum transmission, and it is
+  0.66 at `T = 0.548`, where independent treatment would give 1.94;
+- a correction that uses a source again, such as a self-absorption
+  correction computed from the same transmission, adds its response to the
+  same source with its sign.
+
+Stage 1 handles these cases through the same mechanism, as long as the shared
+measurement is one source:
+
+- **computed in the pipeline** from its elementary measurements (S2.9). This
+  is exact to first order and needs the elementary measurements and their σ
+  as inputs;
+- **from paired repetitions** (S2.10), when the quantities are averaged over
+  the same repetitions. This captures any shared fluctuation without a
+  physical model, but estimates the covariance from few repetitions;
+- otherwise each quantity is an independent source, and the shared part is
+  counted more than once. Stage 1 cannot detect this case; the pipeline
+  documentation states which route it uses.
+
+In the MOUSE example data (batch 2, configuration 123), transmission, flux and
+absorption-derived thickness are perfectly correlated over the five
+repetitions. The combined normalisation `1/(F · T · d)` then has a relative
+uncertainty of 0.363 % from the paired repetitions, against 0.416 % when the
+three SEMs are treated as independent.
+
+### 6.5 Propagation rules
+
+`f_A`, `f_B` and `f'` are partial derivatives; `w_i` are fixed coefficients.
+
+| ID | Operation | Responses |
+| --- | --- | --- |
+| S2.13 | Binary `R = f(A, B)`, including broadcasting | `g_R,s = f_A g_A,s + f_B g_B,s` for every source in either operand. The same source on both sides adds with its sign. |
+| S2.14 | Unary `y = f(x)` | `g ← f'(x) g`, signed. |
+| S2.15 | Unit conversion | scaled with the signal. |
+| S2.16 | Weighted mean, sum or integral with fixed coefficients | `g ← Σ w_i g_i / Σ w_i` (without the denominator for sums and integrals). Linear and signed. |
+| S2.17 | Indexing, concatenation and fixed linear maps, including interpolation | the same map is applied to each response (a missing source contributes zero). This is exact for responses; only the statistical part of a many-to-many map is flagged (§7). |
+| S2.18 | A correction that uses a source quantity again (a self-absorption correction from the transmission, a correction from the attenuation coefficient) | the step MUST provide the derivative of its factor with respect to that quantity and add the chain-rule response to the quantity's sources. Steps that do so are listed as source-aware (§10). |
+| S2.19 | A step that is not source-aware and receives responses | see Appendix A, Q1. It MUST NOT drop them silently (P1). |
+
+Statistical estimates follow §5 and Stage 0 in every row.
+
+## 7. Correlations Stage 1 does not handle
+
+Every `BaseData` carries a set of flags, propagated as a union through every
+operation and written to every output. Flags are informational; the pipeline
+setting `uncertainty.on_flag: warn | error` decides whether a new flag raises.
+
+| Flag | Raised when | Meaning |
+| --- | --- | --- |
+| `broadcast_statistics` | an operand with statistical estimates is broadcast against a larger output (one background frame against a frame stack, a 1D curve against a 2D image) | its noise is shared across the broadcast axis; reductions or differences across that axis treat it as independent (statistical lineages, §12) |
+| `interpolated_statistics` | a linear map with fan-out above 1 (interpolation, smoothing, overlapping bins) acts on statistical estimates | later reductions underestimate the statistical uncertainty by up to √(fan-out) |
+| `fit_input_reuse` | a fit's sources are applied to data that entered the fit (identified by a fit-input mark the fit puts on its inputs) | the fit's parameter uncertainty is correlated with that data's statistics |
+| `legacy_fold` | the undeclared producer transition of §5.4 | a global term was folded as an independent component |
+| `unattributed_shared` | Appendix A, Q1 | responses were folded by a step that is not source-aware |
+
+## 8. Export
+
+| ID | Requirement |
+| --- | --- |
+| S3.1 | **Statistical uncertainty.** The selected estimate (S1.8) is written as the statistical uncertainty, with its name and target. |
+| S3.2 | **Responses.** Sinks that can store auxiliary fields write each source's response as a signed array, plus the source table (S2.4): uid, label, kind, value, σ, units, origin, external reference, and the relative σ for multiplicative quantities. |
+| S3.3 | **Total, optional.** A combined `sqrt(σ_stat² + Σ_s g_s²)` MAY be written as a separately named convenience field. It never replaces the statistical field. |
+| S3.4 | **Single-field formats** (three-column ASCII, a future NXcanSAS `Idev`) write the statistical uncertainty by default (`uncertainty.single_field_policy: statistical`); `total` is the alternative. The source table and flags go into the format's metadata, or a consistently named side file. |
+| S3.5 | **Flags and provenance.** Outputs carry the flags (§7), the source table, the `uncertainty.*` configuration and the MoDaCor version and commit. |
+| S3.6 | **Documentation.** The output documentation shows how to rebuild `C = diag(σ_stat²) + G Gᵀ` and how to treat multiplicative sources as nuisance parameters (a relative scale with its σ) in fits. |
 
 ## 9. Configuration
 
-### 9.1 Pipeline level
+Pipeline level:
 
 ```yaml
 uncertainty:
-  mode: permissive                       # permissive | strict
-  model_completeness: not_assessed       # not_assessed | incomplete | declared_complete
-  model_reference: null                  # required if declared_complete
-  shared_estimate_selection:             # SC-1: measurand -> estimate name
+  stage1: false                        # feature flag until activation (§10)
+  export_estimate:                     # S1.8: measurand -> estimate name
     intensity: Poisson
-  single_field_policy: independence_approximation   # | upper_bound_as_conservative_proxy | strict_requires_stage2
-  reject_fill: false                     # strict-mode option for the single-estimate fill rule (§6.2)
+  single_field_policy: statistical     # | total
+  on_flag: warn                        # | error
 ```
 
-**Mode semantics:**
-- **Strict** raises, before mutation, on:
-  - mixed mappings;
-  - an ambiguous selection (SC-1);
-  - an unknown fan-out;
-  - `not_guaranteed` or `legacy_folded` results;
-  - an undeclared `propagate_to_all` role;
-  - B7;
-  - fills, when `reject_fill` is set.
-- **Permissive** labels each of these and warns once per step.
+Step and data level:
 
-### 9.2 Step and data level
-
-| Key or API | Where | Meaning |
+| Key | Where | Meaning |
 | --- | --- | --- |
-| `shared_estimate: {<operand role>: <name>}` | any step with uncertain operands | SC-1 selection for that step (precedence over the pipeline level) |
-| `propagate_to_all_role` | producers | `independent_component \| alternative \| shared_correction` (§6.9) |
-| `<operand>_uncertainties_roles: {<key>: component \| shared}` | steps taking `*_uncertainties_sources` | declares B2′ shared contributions or independent components; keys of a size-1 operand default to `shared` |
-| `declare_shared: true` / `BaseData.declare_shared(label)` | IO and steps producing reused measurements | E1 mitigation: the estimates enter `S`/`T` via §6.1 at declaration |
-| `fill: {<missing estimate>: <source estimate>}` | binary steps | explicit fill for differing alternative sets (§6.2) |
-| fan-out declaration | operator implementations (code, not configuration) | §6.5 |
+| `<operand>_uncertainties_roles: {<key>: source \| statistical \| component}` | steps taking `<operand>_uncertainties_sources` | overrides the default role (S2.8) |
+| `<operand>_source_kind`, `<operand>_external_reference` | the same steps | source metadata (S2.1, S2.3) |
+| `propagate_to_all_role` | producers | §5.4 |
+| `fill: {<missing estimate>: <source estimate>}` | binary steps | §5.2 |
+| repetition axis and quantities | the joint reduction of S2.10 | §6.3 |
 
----
+Names are proposals and follow MoDaCor's configuration conventions when they
+are implemented.
 
 ## 10. Activation and release gates
 
 | Package | Contents | Gate |
 | --- | --- | --- |
-| **S0** + **S0-DOC** | §4; documentation of the actual Stage 0 rules in `docs/data-model/uncertainty-propagation.md` | §11.1 passes; Sphinx build and link check pass; documentation describes Stage 0 only |
-| **S1-0** | `ElementaryId` type, issuance and serialisation (§5.3) | reviewed before S1-A starts |
-| **S1-A** | semantics, targets, bridging, alternatives rules, component deduplication, combination modules, producer transitions | behind feature flag `uncertainty.stage1` |
-| **S1-B** | `S`, `T`, `ek`/`k`, fan-out declarations, origins and status, B7, SC-1 selection, sinks | behind the same flag; **activated together with S1-A** |
-| **S1-C** | coverage, model completeness | required before public activation |
-| **S1-DOC** | public guide regenerated from this specification | required for public activation |
+| **S0** + **S0-DOC** | §4; documentation of the Stage 0 rules | done (v1.15.0) |
+| **S1-SEM** | §5 | behind `uncertainty.stage1` |
+| **S1-SRC** | §6: sources, responses with anchors, entry routes, propagation, source-aware corrections | behind the same flag |
+| **S1-OUT** | §7 flags and §8 export | behind the same flag |
+| **S1-VAL** | the workflow validations and Monte Carlo tests of §11.2 | required for activation |
+| **S1-DOC** | public guide (§13) | required for activation |
 
-**Public Stage 1 activation** requires S1-A, S1-B, S1-C and S1-DOC, verified end to end. Before activation, the flag MAY be enabled internally. S1-A MUST NOT be enabled without S1-B, so that shared terms are never folded as independent.
+Public activation requires all Stage 1 packages, verified end to end on the
+example pipelines. Until then the flag is rejected by pipelines and available
+to tests only. Every in-repo step that can receive responses is source-aware
+at activation, or flags as Q1 decides.
 
 ---
 
 ## 11. Acceptance tests
-
-Numbers are first-order expected values from the reference implementation. Every Stage 1 test MUST be run against **real `BaseData` objects and modules**, not only against the prototype.
 
 ### 11.1 Stage 0
 
@@ -492,113 +371,112 @@ Numbers are first-order expected values from the reference implementation. Every
 
 ### 11.2 Stage 1
 
-**Shared bound and independence approximation:**
+Numbers are first-order expected values. Every Stage 1 test runs against real
+`BaseData` objects and modules. Responses are checked with their sign.
 
-| ID | Test | Expected (`σ⁻` / `σ_indep` / `σ⁺`; first-order truth) |
-| --- | --- | --- |
-| T1-01 | 100 px, `I = 100 ± 10`, `/ (t = 2.00 ± 0.10)`, mean | 0.500 / 0.559 / 2.55; truth 2.55 |
-| T1-02 | `(s/t − d) − (b/t − d)`, `s = 1000`, `b = 900` (Poisson), `t = 10 ± 0.5`, `d = 5 ± 1`, shared | 4.36 / 8.14 / 12.3; truth 4.39 |
-| T1-03 | Operando stack 10 × 20 px, background `(1, P)` broadcast; pixel mean then time mean | 2.24 / 3.08 / 30.08; truth 7.07 |
-| T1-04 | Same pixel, separate frame objects; background with `declare_shared` | upper 31.62 = truth 31.62. Without the declaration: documented E1 failure (13.78) |
-| T1-05 | Example 2: 50 frames of 1000 minus one background of 900, stacked | time mean: upper 30.33 = truth. Frame difference: lower 44.72 = truth, upper 74.83 |
-
-**Many-to-many operators:**
-
-| ID | Test | Expected (`σ⁻` / `σ_indep` / `σ⁺`; first-order truth) |
-| --- | --- | --- |
-| T1-06 | `y1 = 0.75 x1 + 0.25 x2`, `y2 = 0.25 x1 + 0.75 x2`, unit σ, then mean | 0 / 0.559 / 0.791; truth 0.707 |
-| T1-07 | `x[[0, 0]]` then mean, unit σ | 0 / 0.707 / 1.000; truth 1.000 |
-| T1-08 | Background on 200 log-spaced points interpolated to 1000 (`k = 11`), subtracted from sample, mean over the q window 0.05–0.08 | 16.18 / 18.69 / 34.96; truth 30.29 |
-| T1-09 | Interpolation then mean: 100→100 (`k = 3`), 100→400 (`k = 9`), 60→600 (`k = 21`) | upper 0.151 / 0.123 / 0.153; truth 0.100 / 0.100 / 0.130 |
-| T1-10 | Property test: ≥ 1 200 random pipelines, all B3–B6 operator classes, 3 seeds | `σ⁻ ≤ truth ≤ σ⁺` and `σ⁻ ≤ σ_indep ≤ σ⁺` on every element |
-| T1-11 | The same property test with multiplicity tracking disabled | MUST detect a violation |
-
-**Status, origins and fits:**
+**Sources and propagation:**
 
 | ID | Test | Expected |
 | --- | --- | --- |
-| T1-12 | `a − a`; recombination with an input; an origin in `est` on one side and in `S` on the other | `not_guaranteed`; strict raises |
-| T1-13 | `FindScaleFactor1D` scale/background applied to its own working curve | `not_guaranteed` (E3) |
+| T1-01 | 100 px, `I = 100 ± 10` (Poisson), divided by a thickness source `t = 2.00 ± 0.10`, then the mean | statistical 0.500; response to `t` −2.50; total 2.55 (Monte Carlo 2.57) |
+| T1-02 | Flux `F = F_0` and transmission `T = F_s / F_0` derived in the pipeline; `I / (F · T)` | response to `F_0` exactly 0; response to `F_s` equals `−(I / F_s) σ_Fs` |
+| T1-03 | Thickness from absorption `d = −ln(T) / μ`; `I / (T · d)` | relative response to the sources of `T` is `−(1 + 1/ln T)` times their relative response in `T`: 0 at `T = 1/e`, magnitude 0.661 at `T = 0.548`; response to `μ` is `+(σ_μ / μ) I` |
+| T1-04 | Transmission normalisation followed by a flat-plate self-absorption correction from the same transmission source | one response to that source, equal to a numerical derivative of the whole chain (rtol 1e-6) |
+| T1-05 | Sample and background branches with their own flux, time and transmission sources, subtracted in 2D, then azimuthally averaged | per-source responses equal the oracle; at most one materialised frame-sized array per branch anchor during the 2D steps |
+| T1-06 | Repetition covariance: three quantities over five repetitions, perfectly correlated, and independent | one source, and three sources; on MOUSE batch 2 configuration 123, `1/(F · T · d)` has relative σ 0.363 % (paired) |
+| T1-07 | `FindScaleFactor1D` with scale and background, applied to another sample | two fit sources reproducing the parameter covariance; applied to its own input data, the flag `fit_input_reuse` |
+| T1-08 | Two samples calibrated with one external standard | the standard's source appears in both outputs with the same identity, and cancels in their ratio |
+| T1-09 | Reductions, indexing, concatenation and interpolation of responses | equal to the same linear map applied to the oracle's responses (rtol 1e-12) |
 
-**SC-1 selection:**
-
-| ID | Test | Expected |
-| --- | --- | --- |
-| T1-14 | Signal 100 px `1000 ± 30`, minus a broadcast scalar with `{Poisson: 1, SEM: 10}` (same target), then mean; Poisson selected | 3.000 / 3.002 / 3.162; truth 3.162. Provenance records available `[Poisson, SEM]`, selected `Poisson`, source `explicit_*` |
-| T1-15 | Same, SEM selected | 3.000 / 3.162 / 10.44; truth 10.44 |
-| T1-16 | Same, no selection | strict: `ValueError` before mutation. Permissive: envelope (σ = 10); `envelope_used = true`; single-field label `envelope_approximation_v1`; warning |
-| T1-17 | Selection of an estimate with target `descriptive_spread`, or of an absent name | `ValueError` in both modes. A spread is never eligible: `{Poisson, STD(spread)}` selects Poisson as `sole_eligible` |
-
-**Semantics, producers and modules:**
+**Semantics:**
 
 | ID | Test | Expected |
 | --- | --- | --- |
-| T1-18 | `{Poisson: 10, SEM: 15} − {Poisson: 7}` under `alternatives` | SEM = 16.55, with `filled_from` recorded; with `reject_fill` in strict mode, raises |
-| T1-19 | Two estimates differing with ≥ 2 keys each, no `fill` | `ValueError` |
-| T1-20 | The same ComponentId folded twice into one estimate | `ValueError` |
-| T1-21 | Producer transitions: all four roles of §6.9, including the wildcard already on the working signal | as tabulated; never a mixed mapping |
-| T1-22 | External non-aware module receiving `S ≠ 0` | permissive: `legacy_folded` and a warning; strict: raises |
-| T1-23 | `CombineUncertainties` on alternatives; `CombineUncertaintiesMax` on components or on mismatched targets; Q-bin STD | raise, raise; the STD is stored in `spreads` |
+| T1-10 | Scatter STD from `ReduceDimensionality` and `IndexedAverager` | stored in `spreads`, never selectable or exported as an uncertainty |
+| T1-11 | `{Poisson: 10, SEM: 15} − {Poisson: 7}` under `alternatives` | SEM 16.55 with `filled_from`; two differing sets without `fill` raise |
+| T1-12 | The same component folded twice into one estimate | `ValueError` |
+| T1-13 | `CombineUncertainties` on alternatives; `CombineUncertaintiesMax` on components or mismatched targets | both raise |
+| T1-14 | Producer transitions: the four roles of §5.4, including the wildcard already on the working signal | as tabulated; never a mixed mapping |
 
-**Coverage, sinks, serialisation and validation:**
+**Flags, export and validation:**
 
 | ID | Test | Expected |
 | --- | --- | --- |
-| T1-24 | Coverage: mask `exact`, IO data `unquantified`, configured source `quantified`; propagation worst-of | as §7 |
-| T1-25 | Sinks: named fields; single-field default writes `σ_indep` with its label; public `valid_for_declared_model` blocked without S1-C fields | as §8 |
-| T1-26 | Serialisation round trip of `S`, `T`, `ek`, `k`, origins, IDs, status, coverage and provenance | identical |
-| T1-27 | Memory benchmark on a representative Eiger2 4M pipeline | `S`, `T` and `ek` overhead reported; target ≤ +2 frame-sized arrays per `BaseData` beyond the estimates |
-| T1-28 | Monte Carlo agreement for T1-05 and the fit cases | within 4 standard errors of the sample std, plus 0.5 % |
+| T1-15 | One background frame subtracted from a frame stack; an interpolated background; a fit applied to its own input | `broadcast_statistics`, `interpolated_statistics`, `fit_input_reuse`; propagated by union; written to the output; `on_flag: error` raises |
+| T1-16 | Export round trip through each sink | statistical field, responses, source table and flags identical after reading back; `C` rebuilt from them equals the oracle (rtol 1e-12) |
+| T1-17 | Single-field export | statistical σ by default, `total` on request; source table and flags in the metadata or side file |
+| T1-18 | A step that is not source-aware receiving responses | as decided in Appendix A, Q1; never a silent drop |
+| T1-19 | Absolute-intensity workflows (MOUSE, SAXSess, I22 SAXS) with their declared sources | the selected statistical estimate equals the corresponding flag-off estimate (rtol 1e-12), and the scalar keys that Stage 0 kept beside it become sources; responses equal the oracle; Monte Carlo agreement within 4 standard errors plus 0.5 % |
+| T1-20 | Operando workflows (frames kept separate) and a frame difference | per-frame results as the baseline; the flag `broadcast_statistics` where a background is broadcast |
+| T1-21 | Memory on a representative Eiger2 4M absolute-intensity pipeline | overhead reported against the flag-off baseline; target: one frame-sized array per branch anchor during 2D processing |
 
----
+## 12. Later capabilities (not Stage 1)
 
-## 12. Constraints reserved for Stage 2 (non-normative for Stage 1 behaviour)
+Each is a separate, explicit capability, implemented where a workflow needs it:
 
-Stage 1 MUST NOT preclude the following:
+- **Statistical lineages:** one measured array (background, empty cell,
+  solvent) reused in several branches or broadcast over frames; removes
+  `broadcast_statistics`.
+- **Interpolated statistics:** correlation from many-to-many maps; removes
+  `interpolated_statistics`.
+- **Fit-input reuse:** partitioning a fit's covariance against the data it
+  used; removes `fit_input_reuse`.
+- **Geometry calibration sources:** distance, wavelength and pixel pitch, with
+  per-pixel responses; includes the sensitivities deferred by R16 (rows 1–5).
+- **Q resolution** (R19).
 
-- `ElementaryId` (§5.3) is the identity type for Stage 2 SourceIds and LineageIds.
-- Stage 2 replaces `S`, `T` and `ek` with signed source and lineage responses; no Stage 1 structure is retained for compatibility (P0).
-- Lineages will be declared where the estimate is created (e.g. `PoissonUncertainties` on a raw background frame). Stage 1 producers SHOULD therefore already accept a `declare_shared` request at that point.
-- Fit outputs will export the full parameter covariance partitioned on the **unscaled** covariance, with no automatic χ² inflation.
+Stage 1 MUST NOT preclude them: the source identity and anchor representation
+are the ones these capabilities extend.
 
 ## 13. Documentation requirements
 
 | Gate | Requirement |
 | --- | --- |
 | **S0-DOC** | Update `docs/data-model/uncertainty-propagation.md` with §4 exactly: the key table in both operand orders, the producer legacy fold, the `ValueError` contract, unquantified ≠ exact, and alias safety ≠ physical correlation. |
-| **S1-DOC** | Regenerate the public guide from this specification (§§3, 5–9). Include worked examples T1-01, T1-05 (with the E1 representation caveat, T1-04), T1-06/T1-07, T1-14–T1-16, the estimator-target example (T1-23) and the producer transition example (T1-21), each with dimensions, units and status. Cite the GUM / NIST TN 1297, JCGM 101/102, Scipp and Heybrock et al., ESSreduce (same `√k` factor applied at broadcast), pyFAI error models, and `uncertainties`/GTC, stating what each establishes and where MoDaCor's choices differ. |
-| **CI** | Build the Sphinx site and check links and the toctree. Run the documentation's worked examples as tests against the released code. Check that the documentation's operator tables match this specification. |
+| **S1-DOC** | Regenerate the public guide from §§3, 5–9, with worked examples T1-01, T1-02, T1-03, T1-06 and T1-08, each with units; the reconstruction of `C` and the nuisance-parameter treatment (S3.6); the flags and what they mean for an analysis. Cite the GUM and its supplements, HistFactory, Peelle's puzzle, Scipp and ESSreduce, stating what each establishes and where MoDaCor differs. |
+| **CI** | Run the documentation's worked examples as tests. |
 
 ---
 
-## Appendix A. Traceability to RFC v8 §0
+## Appendix A. Open questions for the maintainer
 
-| RFC item | Specification |
-| --- | --- |
-| P0 | §2 P0; §8.2 |
-| A1–A4 | §4.2 R0.1–R0.2; §4.3; §4.4 S0.3–S0.4, S0.7 |
-| B1 | §5.1, §5.2, §6.2, §6.10 |
-| B2 | §10 (joint activation) |
-| B3 | §6.1–§6.7 |
-| B4 | §6.5 |
-| B5 | §6.8 |
-| B6, B7 | §7 |
-| B8 | §6.7, §8 |
-| B9 | §5.3, §10 S1-0 |
-| C1–C4 | §2 P2–P3, §12 |
-| D1–D3 | §10, §13 |
-| SC-1 (clarification) | §6.1 items 2–8; §8.2 envelope label; §9 `shared_estimate*`; T1-14–T1-17 |
+These are answered before the tasks that depend on them start.
 
-## Appendix B. Decisions made in this specification (not fixed by the RFC)
+| ID | Question | Proposal |
+| --- | --- | --- |
+| Q1 | A step that is not source-aware receives responses (S2.19): raise, or fold them into an exported `unattributed_shared` term with a flag? | Every in-repo step that can receive responses is source-aware at activation; external steps fold with the flag. |
+| Q2 | Default role of a size-1 operand's uncertainty (S2.8). | `source`; array-valued operands `statistical`. |
+| Q3 | Shared normalisation measurements (§6.4): compute transmission, flux and absorption thickness in the pipeline from the beam measurements (exact, needs elementary inputs), use the repetition covariance (no physical model, few repetitions), or both? With five repetitions the covariance estimate is noisy; should it be regularised? | Pipeline computation where the elementary measurements and their σ are in the file (MOUSE has the direct-beam and sample-beam fluxes per repetition); repetition covariance otherwise; no regularisation in the first delivery. |
+| Q4 | The attenuation coefficient μ of an absorption-derived thickness: its uncertainty (composition, density) scales the absolute intensity directly. Is it declared as a source, and where does its σ come from? | A declared `attenuation_coefficient` source when the sample metadata provides σ; otherwise μ is exact and the documentation says so. |
+| Q5 | Fit sources (S2.11): scale the covariance by the reduced χ² (current `FindScaleFactor1D` behaviour) or not? | Keep the current scaling for Stage 1 and record it in the source metadata. |
+| Q6 | External standards (S2.12): is the certified uncertainty one scale source, or Q-dependent (a reference curve with its own uncertainty per point)? | One scale source in the first delivery. |
+| Q7 | Which corrections are source-aware in the first delivery (S2.18)? | `FlatPlateSelfAbsorptionCorrection` and `CapillarySelfAbsorptionCorrection` (transmission, μ); any other step that receives responses passes them through only where the step is linear in its input. |
+| Q8 | Is the total field (S3.3) written by default? | No; only on request. |
 
-1. **SC-1, estimator selection at the shared-bound boundary** (§6.1). It also covers B1 and B2′, not only B2, because all three enter the same single-array `S`/`T`. A unique eligible estimate is selected implicitly; two or more require an explicit selection. Envelope is a labelled permissive fallback only.
-2. **Status names:** `valid_for_declared_model`, `not_guaranteed`, `legacy_folded`. There is no interim status; the activation gate (§10) prevents early public emission.
-3. **Default mode `permissive`.** MoDaCor is in beta, and permissive produces labelled outputs while pipelines acquire declarations. `strict` is recommended for publication runs.
-4. **One `k` per `BaseData`** (maximum over alternatives). This is conservative and simpler than one `k` per alternative.
-5. **Two statistic values** (`standard_uncertainty`, `descriptive_spread`) plus a separate `spreads` container, instead of a richer statistic vocabulary.
-6. **Stage 0 additions from the audit's "other observations"** (decided 2026-11-01): unary operations do not mutate their input, using an inline conversion factor through one shared signal-and-uncertainty helper (I0.9); `__imul__` is implemented in place (S0.5).
-7. **Configuration key names** in §9. These are proposals; final spelling may follow MoDaCor's existing configuration conventions, but semantics are as specified.
+## Appendix B. Decisions
 
-## Appendix C. Reference implementation
+1. **Scope of Stage 1 (maintainer, 2026-11-07).** Stage 1 delivers statistical
+   uncertainty plus explicit, signed shared-source sensitivity for the
+   important workflows, in place of the generic bounds framework. A check on
+   real MOUSE data showed that Stage 0 averages the scalar shared terms down
+   about 35-fold per Q bin, while most of the bounds machinery would not change
+   the numbers users consume. The first delivery covers thickness,
+   transmission, flux, exposure time and calibration against external primary
+   or secondary standards, including scalars derived from shared measurements.
+2. **Status names, coverage and model completeness** of the superseded design
+   are not part of Stage 1.
+3. **Stage 0 decisions** from version 1.0 remain: unary operations do not
+   mutate their input (I0.9); `__imul__` is in place (S0.5).
+4. **Default role of scalar uncertainties** (S2.8): pending Q2.
 
-`stage1_bound.py` (19 tests) implements §6 for a single alternative, including SC-1 (`select_for_shared`). It does not implement origins, status, multiple alternatives or modules; those are covered by §11 tests against MoDaCor itself.
+## Appendix C. Superseded Stage 1 design
+
+Version 1.0 of this specification (2026-11-01) defined Stage 1 as a generic
+bounds framework: an unsigned shared bound `S`, an independence approximation
+`T`, multiplicity classes for many-to-many maps, origins with bound statuses,
+input coverage and model completeness, and estimator selection at the shared
+boundary (SC-1). It was replaced on 2026-11-07 (Appendix B, decision 1). The
+full text is in the git history of this file (version 1.0, on `main` until
+this revision) and its rationale in RFC v8 §7.0; the multiplicity rule and
+the lineage design remain the starting points for the later capabilities of
+§12.
