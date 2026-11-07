@@ -13,6 +13,7 @@ source of truth when they differ from runtime code or maintainer documentation.
 documentation-architecture
 code-quality-remediation
 uncertainty-propagation-spec
+uncertainty-stage1-plan
 uncertainty-propagation-rfc-v8
 capillary-self-absorption
 pixel-unit-removal
