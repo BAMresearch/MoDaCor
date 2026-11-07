@@ -2,7 +2,7 @@
 
 | | |
 | --- | --- |
-| **Version** | 2.0-draft, 2026-11-07 |
+| **Version** | 2.1-draft, 2026-11-07 (2.0-draft revised after review) |
 | **Status** | Stage 0 (§4) is normative and implemented (v1.15.0, R17). Stage 1 (§§5–10) was **redefined on 2026-11-07** and is a draft for review: not normative until the maintainer approves it, after the open questions in Appendix A are answered. |
 | **Basis** | RFC v8, agreed 2026-11-01, in particular its Stage 2A (shared scalar sources, §7.1), anchor-factored responses (§7.4) and the advice to export multiplicative sources as nuisance parameters (§5, Peelle's puzzle); and the scope decision of 2026-11-07 (Appendix B). |
 | **Change control** | Changes to Stage 0/1 behaviour are made in this document. The RFC remains the evidence and rationale record and is not revised further. Decisions are listed in Appendix B; the superseded Stage 1 design is described in Appendix C. |
@@ -39,7 +39,10 @@ output is
   C = diag(v_stat) + G Gᵀ,
 
 where `v_stat` holds the statistical variances and each column of `G` is the
-signed response to one source. No dense covariance matrix is stored.
+signed response to one standardised source. This holds when the statistical
+elements are independent, the sources are independent with unit variance, the
+two parts are independent of each other, and the output carries no flag (§7).
+No dense covariance matrix is stored.
 
 **Out of scope for Stage 1**, each a later capability (§12): statistical
 lineages (one measured array, such as a background or an empty cell, reused in
@@ -68,10 +71,11 @@ bounds framework of the superseded Stage 1 design (Appendix C).
 | **Alternative estimates** | Two or more estimates on one `BaseData` with the same target and `statistic = standard_uncertainty`, produced by competing statistical models (e.g. `Poisson`, `SEM`). They are compared or selected, never added in quadrature. |
 | **Independent component** | A statistical contribution known to be uncorrelated with everything else in the estimate it joins. It is folded in quadrature exactly once. |
 | **Descriptive spread** | A dispersion of values (e.g. the STD of Q values in a bin, or the STD of intensities). It is not a standard uncertainty and is never an alternative. |
-| **Source** | One elementary uncertain quantity with a stable identity (§6.1), shared by every element and branch it affects: a thickness measurement, a direct-beam measurement, a certified reference value, a fitted parameter combination. |
-| **Response** | The signed first-order change of a value caused by a one-σ change of a source: `g_s = (∂y/∂p_s) σ_s`, in the units of `y`. Responses to the same source add linearly. |
+| **Source** | A standardised latent variable (mean 0, σ 1) with a stable identity (§6.1), shared by every element and branch it affects. It stands for one realisation: a thickness measurement, a direct-beam measurement, a certified reference value, one factor of a repetition or fit covariance. |
+| **Response** | The signed first-order change of a value for a one-unit change of a source: `g_s = ∂y/∂z_s`, in the units of `y`. For a declared quantity `p` with σ `σ_p`, `g_s = (∂y/∂p) σ_p`. Responses to the same source add linearly. |
 | **Derived scalar** | A scalar computed from sources (a transmission from two beam measurements, a thickness from a transmission and an attenuation coefficient). It carries a response to each source it depends on. |
-| **Anchor** | An immutable array shared by several responses. A response is stored as `Σ_j c_j · A_j`, with few anchors and scalar coefficients, so that memory grows with the number of anchors, not the number of sources (§6.2). |
+| **Anchor** | An immutable array shared by several responses: a nominal branch signal or a pixel-dependent derivative. A response is stored as `Σ_j c_j ⊙ A_j` with small coefficients, so that memory grows with the number of anchors, not the number of sources (§6.2). |
+| **Statistical origin** | A tag naming the realisation of a statistical estimate (a loaded measured array, a Poisson or scatter estimate); used only to detect reuse (§7). |
 | **Flag** | A label for a correlation that Stage 1 does not handle (§7). |
 
 ---
@@ -195,74 +199,69 @@ is `propagate_to_all` resolves the wildcard's declared role
 | --- | --- |
 | `independent_component` | Fold once into each new estimate with a new component identity, and remove the wildcard. |
 | `alternative` | Keep it as a separately named alternative with a target. |
-| `source` | Turn it into a declared source (§6.3) and remove it from the estimates. |
+| `source` | Turn it into a declared source bound to a registry entry (S2.3, S2.10) and remove it from the estimates. |
 | undeclared | The Stage 0 legacy fold (R0.4), with the flag `legacy_fold` (§7). |
 
 No transition may expose a mixed mapping.
 
 ## 6. Stage 1: shared scalar sources
 
-### 6.1 Sources
+### 6.1 Sources and identity
 
 | ID | Requirement |
 | --- | --- |
-| S2.1 | A source has an identity `(uid, label, created_by)`, with `uid` a UUID4 string, plus metadata: `kind ∈ {thickness, transmission, flux, exposure_time, calibration, attenuation_coefficient, beam_measurement, fit_parameter, other}`, the value and σ of the quantity with units, its `origin ∈ {declared, derived, repetition_covariance, fit}`, and an optional `external_reference`. |
-| S2.2 | Identities are issued per realisation (P2): per measurement, per fit, per certified value. They are never derived from a path. |
-| S2.3 | `external_reference` names a realisation outside the run, such as the certificate of a calibration standard. Two runs that declare the same external reference refer to the same source, so that downstream analysis can combine samples calibrated with one standard. |
-| S2.4 | Each run keeps a source table of every source issued or referenced. It is exported (§8). |
+| S2.1 | A source is one standardised latent variable `z_s` (mean 0, standard deviation 1) with an identity `(uid, label, created_by)`, `uid` a UUID string, and metadata: `kind ∈ {thickness, transmission, flux, exposure_time, calibration, attenuation_coefficient, beam_measurement, fit_parameter, other}`, `origin ∈ {declared, repetition_covariance, fit, external}`, an optional qualified `external_reference` (S2.4), and its **loadings**: each quantity that responds to `z_s` directly, with the quantity's name, value, units and response. A declared source has one loading, its σ. A factorised source (S2.12, S2.13) has one loading per quantity of the factorisation, each in that quantity's units. |
+| S2.2 | Identities are issued per realisation (P2), never from a storage path, key name, shape or broadcast pattern. A new realisation is created only by: a registry entry (S2.3), once per run; a repetition-covariance reduction (S2.12) or a fit (S2.13), once per factor column; an external reference (S2.4). |
+| S2.3 | **Binding.** Declared sources are listed once in the pipeline's source registry (`uncertainty.sources`, §9), with their kind, label and optional external reference. A step binds an operand to an entry by name (`<operand>_source_id`); every binding to one entry receives the same identity. The step still loads the value and σ from its `IoSource` keys; each binding MUST agree with the table's value and σ within `rtol=1e-12`, or it raises. Values computed in the pipeline (derived scalars, fit results) carry their responses on a `BaseData` in `ProcessingData`; steps that use them read that entry (§6.3, S2.11), never a reloaded copy. Under Stage 1 a size-1 operand with uncertainties and no binding raises, unless its role is `statistical` (Q9). The parser warns when two bindings, or unbound operands, load σ from the same `IoSource` path; this is a diagnostic, not an identity rule. |
+| S2.4 | **External identity.** An external reference is qualified: the standard, the certified quantity, its certified value with σ and units, and the certificate version. Its `uid` is a UUID5 of the canonical qualified reference, so independent runs agree; a supplied `uid` overrides it. Results imported from an earlier run (a calibration factor with its source table) keep their `uid`s. Two sources with the same `uid` and differing metadata raise. |
+| S2.5 | **Source table.** Each run keeps a table of every source issued or referenced. Partial reruns keep the `uid`s of unchanged registry entries and steps; conflicting metadata for an existing `uid` raises. The table is exported (§8). |
 
 ### 6.2 Responses on `BaseData`
 
 | ID | Requirement |
 | --- | --- |
-| S2.5 | A `BaseData` carries `responses: dict[source uid → response]`. A response is signed, in the units of the signal and broadcastable to it. An absent source has response zero. |
-| S2.6 | A response is stored as a linear combination of anchors, `g = Σ_j c_j A_j`: immutable arrays shared between responses and objects, with scalar (or small) coefficients. A scalar `BaseData` has scalar responses. Materialising a response into its own array is allowed but MUST NOT be required by any rule in §6.5. |
-| S2.7 | Responses survive `copy`, `indexed`, unit conversion, unary operations and serialisation, and follow the alias-safety and compute-then-install rules of Stage 0 (I0.7, I0.8, S0.3–S0.5). |
+| S2.6 | A `BaseData` carries `responses: dict[source uid → response]`: the signed change of the value for `z_s = 1`, in the units of the signal and broadcastable to it. An absent source has response zero. |
+| S2.7 | **Representation.** A response is stored as `Σ_j c_j ⊙ A_j`. Anchors `A_j` are immutable arrays shared between responses and objects: the nominal branch signal at a step, or the pixel-dependent derivative of a correction factor. Coefficients `c_j` are scalars or small arrays along short axes. An operation whose result cannot be expressed in the existing anchors adds an anchor (a pixel-dependent derivative adds one per derived quantity, shared by all sources of that quantity) or materialises the response. Both are allowed; memory is bounded by the measured budget of T1-22, not by a rule against materialisation. |
+| S2.8 | **Immutability.** An anchor is a snapshot. A buffer that a later step may write in place (`ApplyMask`, `SubtractInterpolated1D`, `CapillarySelfAbsorptionCorrection`) is copied before it becomes an anchor, or the writing step copies on write. A read-only view of a writable buffer is not an anchor. Memory accounting counts the base buffers behind views and broadcasts. |
+| S2.9 | Responses survive `copy`, `indexed`, unit conversion, unary operations and serialisation, and follow the alias-safety and compute-then-install rules of Stage 0 (I0.7, I0.8, S0.3–S0.5). |
 
 ### 6.3 How sources enter
 
 | ID | Route | Requirement |
 | --- | --- | --- |
-| S2.8 | **Declared** | A step's uncertainty source for a size-1 operand (`<operand>_uncertainties_sources`) becomes a source by default, with the declared `kind`; `<operand>_uncertainties_roles` (§9) can declare it `statistical` instead. An array-valued operand's uncertainties are statistical by default. The scalar's response is `+σ`. |
-| S2.9 | **Derived** | Arithmetic between scalars that carry responses produces a derived scalar with the exact first-order responses of §6.5. Transmission, flux and thickness computed in the pipeline from their elementary measurements therefore share those measurements automatically (§6.4). |
-| S2.10 | **Repetition covariance** | A joint reduction over a declared repetition axis of several scalar quantities measured in the same repetitions (for example transmission, flux and thickness per repetition) produces their means. Its sources are the factorised covariance of the means: the eigenvectors of the sample covariance divided by the number of repetitions, giving at most `min(m, n − 1)` sources for `m` quantities and `n` repetitions. The quantities' own SEMs are not kept as estimates (P3). |
-| S2.11 | **Fit** | A fit that reports a parameter covariance (`FindScaleFactor1D`) exports its parameters as sources: one per column of a factor of that covariance (Cholesky or eigen), with `origin = fit`. |
-| S2.12 | **External standard** | A calibration factor against a primary or secondary standard carries the certified uncertainty of the standard as a source with an `external_reference`, plus the sources and statistics of the standard's own measurement. |
+| S2.10 | **Declared** | A size-1 operand bound to a registry entry (S2.3) has the response `+σ`, and its σ is no longer an estimate (P3). An array-valued operand's uncertainties are statistical by default. An array of independent scalar measurements (a per-frame flux) MAY be declared `source_per_element`: one source per element, up to a configured limit (Q10). |
+| S2.11 | **Derived** | Arithmetic between scalars that carry responses produces a derived scalar with the exact first-order responses of §6.5. The elementary measurements are loaded from `IoSource`s; the derived values flow through `ProcessingData` to the steps that use them, which accept a processing-data operand for that purpose (§6.4). |
+| S2.12 | **Repetition covariance** | A joint reduction over a declared repetition axis of `m` scalar quantities measured in the same `n` repetitions produces their means and factorised sources. It requires `n ≥ 2` and finite values. Only repetitions in which every quantity is valid are used; the selection is recorded, and there is no pairwise deletion. The covariance of the means is `C = Σ_i (x_i − x̄)(x_i − x̄)ᵀ / (n(n − 1))`. It is factorised on the standardised scale: with `D = diag(√diag C)` and `D⁻¹ C D⁻¹ = V Λ Vᵀ`, the factor is `L = D V Λ^½`. Eigenvalues below `rank_tol · λ_max` (default `1e-10`) are dropped. Negative eigenvalues of smaller magnitude are clipped to zero; larger ones raise. Each kept column is one source; the response of quantity `k` to source `j` is `L_kj`, in the units of `k`. There are at most `min(m, n − 1)` sources. Quantities with zero variance contribute none. The quantities' own SEMs are not kept as estimates (P3). The model assumes exchangeable repetitions; it does not detect drift between repetitions, and the documentation says so. The source metadata records `n`, the selection, the `ddof` and `rank_tol`. |
+| S2.13 | **Fit** | A fit of parameters `p` separates three contributions. **(a) Statistical:** the parameter covariance from the statistical estimates of the fit inputs, with absolute σ by default and no reduced-χ² scaling (Q5). The reduced χ² is recorded as a diagnostic. The covariance is factorised as in S2.12 into new sources with `origin = fit`. **(b) Inherited:** for every source already on the fit inputs, the parameter response is the linearised solution sensitivity `Δp_s = −(JᵀJ)⁻¹ Jᵀ g_r,s`. Here `J` is the Jacobian of the weighted residuals at convergence and `g_r,s` their response to the source. The source therefore keeps its identity through the fit and through every application of the parameters. **(c) No double counting:** input responses never enter the weights, and the inputs' statistics are counted only in (a). Fit results expose the parameter order and the full covariance. |
+| S2.14 | **External standard** | A calibration factor measured on a primary or secondary standard carries the standard's certified scale uncertainty as one source with a qualified external reference (S2.4). This applies only where the certificate states a common scale component; a Q-dependent certified uncertainty is not turned into one scale source (§12). The factor also carries the standard measurement's own sources, inherited through the fit (S2.13 b), and the fit's own sources (S2.13 a). Samples calibrated with one calibration result share all of these sources. Samples calibrated with separate measurements of the same standard share only the certified source. |
 
 ### 6.4 Shared measurements
 
 Normalisation quantities are often derived from the same measurements:
 
-- a transmission `T = F_s / F_0` and a flux `F = F_0` share the direct-beam
-  measurement `F_0`. In the product `F · T = F_s` its contribution cancels
-  exactly;
-- a thickness derived from absorption, `d = −ln(T) / μ`, shares every source
-  of `T`. In `I / (T · d) = I μ / (−T ln T)` the relative response to the
-  transmission sources is `−(1 + 1/ln T)` times their relative response in
-  `T`. It vanishes at `T = 1/e`, the usual optimum transmission, and it is
-  0.66 at `T = 0.548`, where independent treatment would give 1.94;
-- a correction that uses a source again, such as a self-absorption
-  correction computed from the same transmission, adds its response to the
-  same source with its sign.
+- **A shared direct-beam measurement.** A transmission `T = c · F_s / F_0`, with `c` a constant correction, and a flux `F = F_0` share the direct-beam measurement `F_0`. Its contribution to `F · T` cancels exactly.
+- **An absorption-derived thickness.** The thickness `d = −ln(T / T_c) / μ` shares every source of `T` and of `T_c`. Here `T_c` is the transmission of the container or background, and `T_c = 1` for a free-standing sample. Writing `T_s = T / T_c`, the effects on `Y = I / (T · d)` are:
+  - **the sources of `T`:** the relative response of `Y` is `−(1 + 1/ln T_s)` times their relative response in `T`. It vanishes at `T_s = 1/e`, the usual optimum.
+  - **the sources of `T_c`:** the factor is `+1/ln T_s`. Where `T_c` also normalises the background branch, both responses add with their signs.
+  - **the sources of `μ`:** the response is `+Y σ_μ / μ`.
+- **A correction that uses a source again**, such as a self-absorption correction computed from the same transmission, adds its response to the same source with its sign.
 
-Stage 1 handles these cases through the same mechanism, as long as the shared
-measurement is one source:
+Stage 1 handles these cases with one mechanism, as long as each shared measurement is one source:
 
-- **computed in the pipeline** from its elementary measurements (S2.9). This
-  is exact to first order and needs the elementary measurements and their σ
-  as inputs;
-- **from paired repetitions** (S2.10), when the quantities are averaged over
-  the same repetitions. This captures any shared fluctuation without a
-  physical model, but estimates the covariance from few repetitions;
-- otherwise each quantity is an independent source, and the shared part is
-  counted more than once. Stage 1 cannot detect this case; the pipeline
-  documentation states which route it uses.
+- **computed in the pipeline** from its elementary measurements (S2.11). This is exact to first order. It needs the elementary measurements and their σ, and the measurement equation actually used to produce the stored values;
+- **from paired repetitions** (S2.12), when the quantities are averaged over the same repetitions. This captures any shared fluctuation without a physical model, but estimates the covariance from few repetitions and assumes they are exchangeable;
+- **otherwise** each quantity is an independent source, and the shared part is counted more than once. Stage 1 cannot detect this; the pipeline documentation states which route it uses.
 
-In the MOUSE example data (batch 2, configuration 123), transmission, flux and
-absorption-derived thickness are perfectly correlated over the five
-repetitions. The combined normalisation `1/(F · T · d)` then has a relative
-uncertainty of 0.363 % from the paired repetitions, against 0.416 % when the
-three SEMs are treated as independent.
+Neither route also keeps the SEMs of the same quantities as estimates (P3).
+
+**In the MOUSE example data** (batch 2, configuration 123):
+
+- **How the stored values were computed.** The stored transmission is `T = c F_s / F_0`, with `c = 1.0046043`. The stored absorption thickness is `−ln(T / T_c) / μ`, with `T_c = 0.923975` (the mean transmission of the background measurement) and `μ = overall_mu`; it reproduces to `2e−7`.
+- **Correlations over the five repetitions:** F_0 and `T` −0.9983; F_0 and `d` +0.9982; `T` and `d` −0.999999.
+- **Relative uncertainty of `1/(F · T · d)`, to first order** from the covariance of the means: 0.3620 %, against 0.4155 % with the off-diagonal terms removed. The SEM of the five per-repetition values of `1/(F · T · d)` is 0.3626 %.
+- **Transmission factor of `Y`:** 0.912 at `T_s = 0.5927`; treating `T` and `d` as independent gives 2.16. `T_c` is shared with the background branch's transmission normalisation.
+- **SEM convention.** The stored SEMs use the population standard deviation (`ddof = 0`); Stage 1 uses `ddof = 1`.
+- **Flux is per frame.** The pipeline divides by the per-frame flux before averaging frames, so that fluctuation also enters the frame SEM (Q12).
 
 ### 6.5 Propagation rules
 
@@ -270,40 +269,52 @@ three SEMs are treated as independent.
 
 | ID | Operation | Responses |
 | --- | --- | --- |
-| S2.13 | Binary `R = f(A, B)`, including broadcasting | `g_R,s = f_A g_A,s + f_B g_B,s` for every source in either operand. The same source on both sides adds with its sign. |
-| S2.14 | Unary `y = f(x)` | `g ← f'(x) g`, signed. |
-| S2.15 | Unit conversion | scaled with the signal. |
-| S2.16 | Weighted mean, sum or integral with fixed coefficients | `g ← Σ w_i g_i / Σ w_i` (without the denominator for sums and integrals). Linear and signed. |
-| S2.17 | Indexing, concatenation and fixed linear maps, including interpolation | the same map is applied to each response (a missing source contributes zero). This is exact for responses; only the statistical part of a many-to-many map is flagged (§7). |
-| S2.18 | A correction that uses a source quantity again (a self-absorption correction from the transmission, a correction from the attenuation coefficient) | the step MUST provide the derivative of its factor with respect to that quantity and add the chain-rule response to the quantity's sources. Steps that do so are listed as source-aware (§10). |
-| S2.19 | A step that is not source-aware and receives responses | see Appendix A, Q1. It MUST NOT drop them silently (P1). |
+| S2.15 | Binary `R = f(A, B)`, including broadcasting | `g_R,s = f_A g_A,s + f_B g_B,s` for every source in either operand. The same source on both sides adds with its sign. |
+| S2.16 | Unary `y = f(x)` | `g ← f'(x) g`, signed. |
+| S2.17 | Unit conversion | scaled with the signal. |
+| S2.18 | Weighted mean, sum or integral with fixed coefficients | `g ← Σ w_i g_i / Σ w_i` (without the denominator for sums and integrals). This is a separate linear contraction. It uses the same effective coefficients, masks, denominators, sorting and duplicate-coordinate handling as the statistical kernel. Signed responses never pass through a quadrature kernel. |
+| S2.19 | Indexing, concatenation and fixed linear maps, including interpolation and duplicate-coordinate collapse | the same map is applied to each response; a missing source contributes zero. Output points that the step masks or invalidates in the signal are masked the same way in every response. This is exact for responses; the statistical part of a many-to-many map is flagged (§7). |
+| S2.20 | A correction that uses a source quantity again (self-absorption from the transmission; corrections from the attenuation coefficient) | The step MUST provide the signed derivative of its factor with respect to each such quantity, and add the chain-rule response to that quantity's sources. Parameter-loading helpers (the successors of `scalar_components`) return the responses together with the value. A step that already combines several derivative paths (`CapillarySampleContainerCorrection`) adapts that combined derivative rather than adding its paths again. Such steps are listed as source-aware (§10). |
+| S2.21 | A step that is not source-aware and receives responses | It raises before any mutation, naming the step and the sources (Q1). It MUST NOT drop them silently (P1). A step is source-aware when every computation on response-bearing inputs goes through `BaseData` operations or implements S2.20. |
 
 Statistical estimates follow §5 and Stage 0 in every row.
 
 ## 7. Correlations Stage 1 does not handle
 
-Every `BaseData` carries a set of flags, propagated as a union through every
-operation and written to every output. Flags are informational; the pipeline
-setting `uncertainty.on_flag: warn | error` decides whether a new flag raises.
+Every `BaseData` carries a set of flags. They propagate as a union through
+every operation and are written to every output. Flags are informational; the
+pipeline setting `uncertainty.on_flag: warn | error` decides whether a new flag
+raises.
+
+`C = diag(v_stat) + G Gᵀ` (§1) is complete only for an output without flags.
+With a flag it omits the flagged correlation, and the outputs say so (S3.3,
+S3.6).
+
+Detection uses **statistical origins**. Every producer of statistical
+estimates adds an origin tag for that realisation: loading a measured array
+with uncertainties, `PoissonUncertainties`, and the scatter estimators. Every
+operation propagates the tags as a union. Tags identify realisations, not
+paths.
 
 | Flag | Raised when | Meaning |
 | --- | --- | --- |
-| `broadcast_statistics` | an operand with statistical estimates is broadcast against a larger output (one background frame against a frame stack, a 1D curve against a 2D image) | its noise is shared across the broadcast axis; reductions or differences across that axis treat it as independent (statistical lineages, §12) |
-| `interpolated_statistics` | a linear map with fan-out above 1 (interpolation, smoothing, overlapping bins) acts on statistical estimates | later reductions underestimate the statistical uncertainty by up to √(fan-out) |
-| `fit_input_reuse` | a fit's sources are applied to data that entered the fit (identified by a fit-input mark the fit puts on its inputs) | the fit's parameter uncertainty is correlated with that data's statistics |
-| `legacy_fold` | the undeclared producer transition of §5.4 | a global term was folded as an independent component |
-| `unattributed_shared` | Appendix A, Q1 | responses were folded by a step that is not source-aware |
+| `broadcast_statistics` | An operand with statistical estimates is broadcast against a larger output: one background frame against a frame stack, or a 1D curve against a 2D image. | Its noise is shared across the broadcast axis. Reductions or differences across that axis treat it as independent (statistical lineages, §12). |
+| `reused_statistics` | A binary operation combines operands whose statistical origins intersect: `a − a`, or recombining data with a copy of itself. | The shared noise is treated as independent. |
+| `interpolated_statistics` | A linear map with fan-out above 1 (interpolation, smoothing, overlapping bins) acts on statistical estimates. | Neighbouring outputs share noise that later steps treat as independent. The size and sign of the error depend on the map and on the later steps; no general factor applies. |
+| `fit_input_reuse` | A fit's sources are applied to data whose statistical origins intersect those of the fit inputs, including copies made before the fit. | The fit's parameter uncertainty is correlated with that data's statistics. |
+| `legacy_fold` | The undeclared producer transition of §5.4. | A global term was folded as an independent component. |
 
 ## 8. Export
 
 | ID | Requirement |
 | --- | --- |
 | S3.1 | **Statistical uncertainty.** The selected estimate (S1.8) is written as the statistical uncertainty, with its name and target. |
-| S3.2 | **Responses.** Sinks that can store auxiliary fields write each source's response as a signed array, plus the source table (S2.4): uid, label, kind, value, σ, units, origin, external reference, and the relative σ for multiplicative quantities. |
-| S3.3 | **Total, optional.** A combined `sqrt(σ_stat² + Σ_s g_s²)` MAY be written as a separately named convenience field. It never replaces the statistical field. |
-| S3.4 | **Single-field formats** (three-column ASCII, a future NXcanSAS `Idev`) write the statistical uncertainty by default (`uncertainty.single_field_policy: statistical`); `total` is the alternative. The source table and flags go into the format's metadata, or a consistently named side file. |
+| S3.2 | **Responses and source table.** Every output stores each source's response as a signed array, written one source (or one chunk of a source) at a time; `G` is never assembled whole. It also stores the source table (S2.5): uid, label, kind and origin; the qualified external reference; the loadings, with the relative σ for multiplicative quantities; the factorisation metadata of factorised sources (S2.12); and, for fit sources, the covariance convention and the reduced χ² (S2.13). |
+| S3.3 | **Total, optional.** A combined `sqrt(σ_stat² + Σ_s g_s²)` MAY be written as a separately named convenience field. It never replaces the statistical field. When flags are present, its metadata states that it excludes the flagged correlations. |
+| S3.4 | **Single-field formats** (three-column ASCII, a future NXcanSAS `Idev`) write the statistical uncertainty by default (`uncertainty.single_field_policy: statistical`); `total` is the alternative. The responses, the source table and the flags go into the format's metadata where it can hold arrays, or into a consistently named side file. A sink that can store neither raises. |
 | S3.5 | **Flags and provenance.** Outputs carry the flags (§7), the source table, the `uncertainty.*` configuration and the MoDaCor version and commit. |
-| S3.6 | **Documentation.** The output documentation shows how to rebuild `C = diag(σ_stat²) + G Gᵀ` and how to treat multiplicative sources as nuisance parameters (a relative scale with its σ) in fits. |
+| S3.6 | **Documentation.** The output documentation shows how to rebuild `C = diag(σ_stat²) + G Gᵀ`, and states its assumptions: independent statistical elements, standardised independent sources, independence between the two parts, and no flags. It also shows how to treat multiplicative sources as nuisance parameters (a relative scale with its σ) in fits. |
+| S3.7 | Visualisation payloads are not data outputs; S3.2–S3.5 do not apply to them. |
 
 ## 9. Configuration
 
@@ -316,20 +327,37 @@ uncertainty:
     intensity: Poisson
   single_field_policy: statistical     # | total
   on_flag: warn                        # | error
+  sources:                             # S2.3: registry of declared sources
+    sample_transmission:
+      kind: transmission
+      label: sample transmission, repetition mean
+    glassy_carbon_scale:
+      kind: calibration
+      external_reference:              # S2.4: qualified
+        standard: <standard name>
+        quantity: <certified quantity>
+        value: <value>
+        sigma: <sigma>
+        units: <units>
+        certificate: <version>
 ```
 
 Step and data level:
 
 | Key | Where | Meaning |
 | --- | --- | --- |
-| `<operand>_uncertainties_roles: {<key>: source \| statistical \| component}` | steps taking `<operand>_uncertainties_sources` | overrides the default role (S2.8) |
-| `<operand>_source_kind`, `<operand>_external_reference` | the same steps | source metadata (S2.1, S2.3) |
+| `<operand>_source_id: <registry name>` | steps taking `<operand>_uncertainties_sources` | binds the operand to a declared source (S2.3) |
+| `<operand>_uncertainties_roles: {<key>: source \| statistical \| component \| source_per_element}` | the same steps | overrides the default role (S2.10, Q2, Q10) |
+| `<operand>_key` (or the step's existing processing-data operand) | steps that use a derived scalar | reads the operand from `ProcessingData` (S2.11) |
+| `fit_covariance: absolute \| residual_scaled` | fitting steps | the covariance convention (S2.13, Q5); default `absolute` |
 | `propagate_to_all_role` | producers | §5.4 |
 | `fill: {<missing estimate>: <source estimate>}` | binary steps | §5.2 |
-| repetition axis and quantities | the joint reduction of S2.10 | §6.3 |
+| repetition axis, quantities, `rank_tol` | the joint reduction of S2.12 | §6.3 |
 
 Names are proposals and follow MoDaCor's configuration conventions when they
-are implemented.
+are implemented. Static values (σ, external references) stay loadable from an
+`IoSource` or the pipeline document; values computed in the pipeline flow
+through `ProcessingData`.
 
 ## 10. Activation and release gates
 
@@ -337,15 +365,15 @@ are implemented.
 | --- | --- | --- |
 | **S0** + **S0-DOC** | §4; documentation of the Stage 0 rules | done (v1.15.0) |
 | **S1-SEM** | §5 | behind `uncertainty.stage1` |
-| **S1-SRC** | §6: sources, responses with anchors, entry routes, propagation, source-aware corrections | behind the same flag |
+| **S1-SRC** | §6: sources, binding, responses with anchors, entry routes, propagation, source-aware corrections | behind the same flag |
 | **S1-OUT** | §7 flags and §8 export | behind the same flag |
-| **S1-VAL** | the workflow validations and Monte Carlo tests of §11.2 | required for activation |
+| **S1-VAL** | the workflow validations, Monte Carlo tests and memory budget of §11.2 | required for activation |
 | **S1-DOC** | public guide (§13) | required for activation |
 
 Public activation requires all Stage 1 packages, verified end to end on the
 example pipelines. Until then the flag is rejected by pipelines and available
 to tests only. Every in-repo step that can receive responses is source-aware
-at activation, or flags as Q1 decides.
+(S2.21) at activation.
 
 ---
 
@@ -372,43 +400,45 @@ at activation, or flags as Q1 decides.
 ### 11.2 Stage 1
 
 Numbers are first-order expected values. Every Stage 1 test runs against real
-`BaseData` objects and modules. Responses are checked with their sign.
+`BaseData` objects and modules. Responses are checked with their sign. Monte
+Carlo fixtures state their distributions and sample sizes.
 
 **Sources and propagation:**
 
 | ID | Test | Expected |
 | --- | --- | --- |
-| T1-01 | 100 px, `I = 100 ± 10` (Poisson), divided by a thickness source `t = 2.00 ± 0.10`, then the mean | statistical 0.500; response to `t` −2.50; total 2.55 (Monte Carlo 2.57) |
-| T1-02 | Flux `F = F_0` and transmission `T = F_s / F_0` derived in the pipeline; `I / (F · T)` | response to `F_0` exactly 0; response to `F_s` equals `−(I / F_s) σ_Fs` |
-| T1-03 | Thickness from absorption `d = −ln(T) / μ`; `I / (T · d)` | relative response to the sources of `T` is `−(1 + 1/ln T)` times their relative response in `T`: 0 at `T = 1/e`, magnitude 0.661 at `T = 0.548`; response to `μ` is `+(σ_μ / μ) I` |
+| T1-01 | 100 px, `I = 100 ± 10` (Poisson), divided by a thickness source `t = 2.00 ± 0.10`, then the mean | statistical 0.500; response to `t` −2.50; total 2.5495 |
+| T1-02 | Flux `F = F_0` and transmission `T = F_s / F_0` derived in the pipeline; `Y = I / (F · T)` | response to `F_0` exactly 0; response to `F_s` equals `−Y σ_Fs / F_s` |
+| T1-03 | Thickness from absorption `d = −ln(T / T_c) / μ`; `Y = I / (T · d)` | relative response to the sources of `T` is `−(1 + 1/ln T_s)` times their relative response in `T`, with `T_s = T / T_c`: 0 at `T_s = 1/e`; 0.66257 at `T = 0.548`, `T_c = 1`; 0.91195 with the MOUSE values `T = 0.547662`, `T_c = 0.923975`. Relative response to the sources of `T_c`: `+1/ln T_s` times theirs. Response to `μ`: `+Y σ_μ / μ` |
 | T1-04 | Transmission normalisation followed by a flat-plate self-absorption correction from the same transmission source | one response to that source, equal to a numerical derivative of the whole chain (rtol 1e-6) |
-| T1-05 | Sample and background branches with their own flux, time and transmission sources, subtracted in 2D, then azimuthally averaged | per-source responses equal the oracle; at most one materialised frame-sized array per branch anchor during the 2D steps |
-| T1-06 | Repetition covariance: three quantities over five repetitions, perfectly correlated, and independent | one source, and three sources; on MOUSE batch 2 configuration 123, `1/(F · T · d)` has relative σ 0.363 % (paired) |
-| T1-07 | `FindScaleFactor1D` with scale and background, applied to another sample | two fit sources reproducing the parameter covariance; applied to its own input data, the flag `fit_input_reuse` |
-| T1-08 | Two samples calibrated with one external standard | the standard's source appears in both outputs with the same identity, and cancels in their ratio |
-| T1-09 | Reductions, indexing, concatenation and interpolation of responses | equal to the same linear map applied to the oracle's responses (rtol 1e-12) |
+| T1-05 | Sample and background branches with their own flux, time and transmission sources, and a container transmission shared with the sample thickness; subtracted in 2D, then azimuthally averaged | per-source responses equal the oracle; retained buffers within the T1-22 budget |
+| T1-06 | Repetition covariance (S2.12): three quantities over five repetitions, rank one and full rank; edge cases `n = 1`, a non-finite value, zero variance, a tiny negative eigenvalue | one source and three sources reproducing `C` (rtol 1e-12); the edge cases raise, drop or clip as specified. On MOUSE batch 2 configuration 123, `1/(F · T · d)` has relative σ 0.3620 % (0.4155 % without off-diagonal terms); the metadata records `n`, the selection, `ddof` and `rank_tol` |
+| T1-07 | `FindScaleFactor1D` with scale and background, with a common scale source on the reference curve | (a) two fit sources reproduce the absolute parameter covariance (rtol 1e-12), and `residual_scaled` multiplies it by the reduced χ²; (b) the reference's source survives the fit with its identity, and its response after applying the parameters to another sample equals the oracle; (c) applied to its own input data, or to a copy made before the fit, the flag `fit_input_reuse` |
+| T1-08 | Two samples calibrated with one calibration result; two samples calibrated with separate measurements of the same standard, in separately serialised runs | first case: every calibration source shared, cancelling in their ratio; second case: only the certified source shared, with the same `uid` in both runs |
+| T1-09 | Reductions, indexing, concatenation, interpolation and duplicate-coordinate collapse of responses | equal to the same linear map applied to the oracle's responses (rtol 1e-12); masked or invalid output points masked in every response. Statistical covariance after interpolation is not tested here (flagged) |
+| T1-10 | Binding (S2.3–S2.5): two steps bound to one registry entry; an unbound size-1 operand; a conflicting value; a partial rerun; an external reference in two runs | one `uid`; raises; raises; `uid`s kept; the same UUID5 |
 
 **Semantics:**
 
 | ID | Test | Expected |
 | --- | --- | --- |
-| T1-10 | Scatter STD from `ReduceDimensionality` and `IndexedAverager` | stored in `spreads`, never selectable or exported as an uncertainty |
-| T1-11 | `{Poisson: 10, SEM: 15} − {Poisson: 7}` under `alternatives` | SEM 16.55 with `filled_from`; two differing sets without `fill` raise |
-| T1-12 | The same component folded twice into one estimate | `ValueError` |
-| T1-13 | `CombineUncertainties` on alternatives; `CombineUncertaintiesMax` on components or mismatched targets | both raise |
-| T1-14 | Producer transitions: the four roles of §5.4, including the wildcard already on the working signal | as tabulated; never a mixed mapping |
+| T1-11 | Scatter STD from `ReduceDimensionality` and `IndexedAverager` | stored in `spreads`, never selectable or exported as an uncertainty |
+| T1-12 | `{Poisson: 10, SEM: 15} − {Poisson: 7}` under `alternatives` | SEM 16.55 with `filled_from`; two differing sets without `fill` raise |
+| T1-13 | The same component folded twice into one estimate | `ValueError` |
+| T1-14 | `CombineUncertainties` on alternatives; `CombineUncertaintiesMax` on components or mismatched targets | both raise |
+| T1-15 | Producer transitions: the four roles of §5.4, including the wildcard already on the working signal | as tabulated; never a mixed mapping |
 
 **Flags, export and validation:**
 
 | ID | Test | Expected |
 | --- | --- | --- |
-| T1-15 | One background frame subtracted from a frame stack; an interpolated background; a fit applied to its own input | `broadcast_statistics`, `interpolated_statistics`, `fit_input_reuse`; propagated by union; written to the output; `on_flag: error` raises |
-| T1-16 | Export round trip through each sink | statistical field, responses, source table and flags identical after reading back; `C` rebuilt from them equals the oracle (rtol 1e-12) |
-| T1-17 | Single-field export | statistical σ by default, `total` on request; source table and flags in the metadata or side file |
-| T1-18 | A step that is not source-aware receiving responses | as decided in Appendix A, Q1; never a silent drop |
-| T1-19 | Absolute-intensity workflows (MOUSE, SAXSess, I22 SAXS) with their declared sources | the selected statistical estimate equals the corresponding flag-off estimate (rtol 1e-12), and the scalar keys that Stage 0 kept beside it become sources; responses equal the oracle; Monte Carlo agreement within 4 standard errors plus 0.5 % |
-| T1-20 | Operando workflows (frames kept separate) and a frame difference | per-frame results as the baseline; the flag `broadcast_statistics` where a background is broadcast |
-| T1-21 | Memory on a representative Eiger2 4M absolute-intensity pipeline | overhead reported against the flag-off baseline; target: one frame-sized array per branch anchor during 2D processing |
+| T1-16 | One background frame subtracted from a frame stack; `a − a` and a recombined copy; an interpolated background | `broadcast_statistics`, `reused_statistics`, `interpolated_statistics`; propagated by union; written to the output; `on_flag: error` raises |
+| T1-17 | Export round trip: (a) HDF, Tiled and buffer sinks; (b) the CSV sink with its side file | statistical field, responses, source table and flags identical after reading back; `C` rebuilt from them equals the oracle (rtol 1e-12); responses written one at a time. Visualisation payloads are excluded (S3.7) |
+| T1-18 | Single-field export | statistical σ by default, `total` on request with its flag qualification; responses, source table and flags in the metadata or side file |
+| T1-19 | A step that is not source-aware receiving responses | raises before mutation, naming the step and the sources |
+| T1-20 | Absolute-intensity workflows (MOUSE, SAXSess, I22 SAXS) with their declared sources | nominal values equal the flag-off baseline (rtol 1e-12); the statistical uncertainty equals a statistical-only reference (the flag-off pipeline with the declared sources removed from the estimates) within rtol 1e-12; each difference from the old folded estimate explained per instrument; responses equal the oracle; Monte Carlo agreement within 4 standard errors plus 0.5 % |
+| T1-21 | Operando workflows (frames kept separate) and a frame difference | per-frame results as the baseline; `broadcast_statistics` where a background is broadcast |
+| T1-22 | Memory on a representative Eiger2 4M absolute-intensity pipeline, measured with 2, 8 and 32 sources | unique retained frame-sized buffers at most the flag-off count plus, per branch, one nominal anchor and one per pixel-dependent derivative of a source-aware correction; peak temporaries reported; no growth with the number of sources |
 
 ## 12. Later capabilities (not Stage 1)
 
@@ -423,6 +453,10 @@ Each is a separate, explicit capability, implemented where a workflow needs it:
   used; removes `fit_input_reuse`.
 - **Geometry calibration sources:** distance, wavelength and pixel pitch, with
   per-pixel responses; includes the sensitivities deferred by R16 (rows 1–5).
+- **Q-dependent standard uncertainties:** a certified reference curve with its
+  own uncertainty per point, beyond the common scale source of S2.14.
+- **Large per-element source arrays:** per-frame sources beyond the limit of
+  S2.10, for example in operando series.
 - **Q resolution** (R19).
 
 Stage 1 MUST NOT preclude them: the source identity and anchor representation
@@ -433,25 +467,30 @@ are the ones these capabilities extend.
 | Gate | Requirement |
 | --- | --- |
 | **S0-DOC** | Update `docs/data-model/uncertainty-propagation.md` with §4 exactly: the key table in both operand orders, the producer legacy fold, the `ValueError` contract, unquantified ≠ exact, and alias safety ≠ physical correlation. |
-| **S1-DOC** | Regenerate the public guide from §§3, 5–9, with worked examples T1-01, T1-02, T1-03, T1-06 and T1-08, each with units; the reconstruction of `C` and the nuisance-parameter treatment (S3.6); the flags and what they mean for an analysis. Cite the GUM and its supplements, HistFactory, Peelle's puzzle, Scipp and ESSreduce, stating what each establishes and where MoDaCor differs. |
+| **S1-DOC** | Regenerate the public guide from §§3, 5–9, with worked examples T1-01, T1-02, T1-03, T1-06 and T1-08, each with units; source binding (S2.3) and the choice between derived and repetition routes (§6.4); the reconstruction of `C` with its assumptions and the nuisance-parameter treatment (S3.6); the flags and what they mean for an analysis. Cite the GUM and its supplements, HistFactory, Peelle's puzzle, Scipp and ESSreduce, stating what each establishes and where MoDaCor differs. |
 | **CI** | Run the documentation's worked examples as tests. |
 
 ---
 
 ## Appendix A. Open questions for the maintainer
 
-These are answered before the tasks that depend on them start.
+These are answered before the tasks that depend on them start. The proposals
+of version 2.1-draft take the review of 2.0-draft into account.
 
 | ID | Question | Proposal |
 | --- | --- | --- |
-| Q1 | A step that is not source-aware receives responses (S2.19): raise, or fold them into an exported `unattributed_shared` term with a flag? | Every in-repo step that can receive responses is source-aware at activation; external steps fold with the flag. |
-| Q2 | Default role of a size-1 operand's uncertainty (S2.8). | `source`; array-valued operands `statistical`. |
-| Q3 | Shared normalisation measurements (§6.4): compute transmission, flux and absorption thickness in the pipeline from the beam measurements (exact, needs elementary inputs), use the repetition covariance (no physical model, few repetitions), or both? With five repetitions the covariance estimate is noisy; should it be regularised? | Pipeline computation where the elementary measurements and their σ are in the file (MOUSE has the direct-beam and sample-beam fluxes per repetition); repetition covariance otherwise; no regularisation in the first delivery. |
-| Q4 | The attenuation coefficient μ of an absorption-derived thickness: its uncertainty (composition, density) scales the absolute intensity directly. Is it declared as a source, and where does its σ come from? | A declared `attenuation_coefficient` source when the sample metadata provides σ; otherwise μ is exact and the documentation says so. |
-| Q5 | Fit sources (S2.11): scale the covariance by the reduced χ² (current `FindScaleFactor1D` behaviour) or not? | Keep the current scaling for Stage 1 and record it in the source metadata. |
-| Q6 | External standards (S2.12): is the certified uncertainty one scale source, or Q-dependent (a reference curve with its own uncertainty per point)? | One scale source in the first delivery. |
-| Q7 | Which corrections are source-aware in the first delivery (S2.18)? | `FlatPlateSelfAbsorptionCorrection` and `CapillarySelfAbsorptionCorrection` (transmission, μ); any other step that receives responses passes them through only where the step is linear in its input. |
-| Q8 | Is the total field (S3.3) written by default? | No; only on request. |
+| Q1 | A step that is not source-aware receives responses (S2.21): raise, or fold them into an exported term with a flag? | Raise, in-repo and external. A fold would mix shared and statistical terms again, against P3, and needs its own lossy output representation. |
+| Q2 | Default role of a size-1 operand's uncertainty (S2.10). | `source`, with a registry binding (Q9); array-valued operands `statistical`; overrides through `<operand>_uncertainties_roles`. Shape cannot tell whether a quantity is shared, so the documentation states the default and the examples declare roles explicitly. |
+| Q3 | Shared normalisation measurements (§6.4): derive transmission, flux and absorption thickness in the pipeline, use the repetition covariance, or both? Regularise the covariance of few repetitions? | Both routes, distinct. Derivation in the pipeline is preferred where the measurement equation and the elementary uncertainties are known. The repetition route is only for exchangeable repetitions. No regularisation in the first delivery. |
+| Q4 | The attenuation coefficient μ of an absorption-derived thickness. | A declared `attenuation_coefficient` source when the sample metadata provides σ. Otherwise μ is "held fixed; uncertainty not quantified", and the output metadata says so. |
+| Q5 | Fit covariance (S2.13): absolute input σ, or scaled by the reduced χ² (current `FindScaleFactor1D` behaviour)? | Absolute σ by default, with the reduced χ² recorded as a diagnostic; `fit_covariance: residual_scaled` as an explicit option. Today's scaling drives the parameter σ to about `1e−15` on a perfect fit with nonzero input σ, which is unsuitable for absolute-uncertainty propagation. This is the distinction SciPy draws between `absolute_sigma=True` and `False`. |
+| Q6 | External standards (S2.14): one scale source, or Q-dependent? | One scale source, only where the certificate states a common scale component; Q-dependent certified uncertainties are a later capability (§12). |
+| Q7 | Which corrections are source-aware in the first delivery (S2.20)? | `FlatPlateSelfAbsorptionCorrection`, `CapillarySelfAbsorptionCorrection` and `CapillarySampleContainerCorrection` (transmission, μ, the container's compound derivative); the parameter-loading helpers they use. Every other step is source-aware through `BaseData` arithmetic or raises (S2.21). |
+| Q8 | Is the total field (S3.3) written by default? | No; only on request, with its flag qualification. |
+| Q9 | Source binding and lifetime (S2.3): a pipeline-level registry with step bindings, as proposed, or another mechanism? Does an unbound size-1 operand raise, or receive a step-local source? | The registry. Unbound operands raise under Stage 1, because a silent step-local source would double-count a quantity loaded in two steps. |
+| Q10 | Arrays of independent scalar measurements (per-frame flux, S2.10): one source per element, statistical, or the repetition route? | `source_per_element` up to 16 elements per array (a configurable limit); above it, raise and point to the repetition route. Each such source adds frame-sized response memory after a reduction across the frames. |
+| Q11 | Detecting statistical reuse (§7) through statistical-origin tags: acceptable cost and scope? | Yes. The tags are a small set of strings per `BaseData`, propagated by union. They only detect reuse; correcting for it is the later lineage capability. |
+| Q12 | MOUSE measurement model (§6.4): the pipeline divides by the per-frame flux before averaging frames, so the flux fluctuation also enters the frame SEM. Under the paired route, normalise by the mean flux instead? | Yes for EX1: frames are normalised by the repetition means and the paired route supplies the sources. The existing measurement equations (`T = c F_s / F_0`, `d = −ln(T / T_c) / μ`) are kept; changing them is a separate scientific decision. |
 
 ## Appendix B. Decisions
 
@@ -467,7 +506,7 @@ These are answered before the tasks that depend on them start.
    are not part of Stage 1.
 3. **Stage 0 decisions** from version 1.0 remain: unary operations do not
    mutate their input (I0.9); `__imul__` is in place (S0.5).
-4. **Default role of scalar uncertainties** (S2.8): pending Q2.
+4. **Default role of scalar uncertainties** (S2.10): pending Q2.
 
 ## Appendix C. Superseded Stage 1 design
 
