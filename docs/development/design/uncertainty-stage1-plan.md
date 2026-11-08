@@ -2,8 +2,8 @@
 
 | | |
 | --- | --- |
-| **Status** | Draft, revision 7 (2026-11-07), for the **redefined Stage 1** (shared scalar sources). Codex reviews it in iterations with Claude (review log, §9), and then the maintainer approves it together with the specification. Work begins after approval, once the instrument examples in MoDaCor-examples run end to end. |
-| **Normative source** | [Uncertainty propagation specification](uncertainty-propagation-spec.md), version 2.2-draft: §§5–13 and Appendix A. This plan only orders and sizes the work; where the two differ, the specification wins. |
+| **Status** | Draft, revision 8 (2026-11-08), for the **redefined Stage 1** (shared scalar sources). Codex reviews it in iterations with Claude (review log, §9), and then the maintainer approves it together with the specification. Work begins after approval, once the instrument examples in MoDaCor-examples run end to end. |
+| **Normative source** | [Uncertainty propagation specification](uncertainty-propagation-spec.md), version 2.3-draft: §§5–13 and Appendix A. This plan only orders and sizes the work; where the two differ, the specification wins. |
 | **History** | Revisions 1–4 planned the superseded bounds design (specification Appendix C); revision 4 is commit `4aac6d4`. Its working rules carry over (§2); its tasks do not. |
 | **Out of scope** | The later capabilities of specification §12: statistical lineages, interpolated statistics, fit-input reuse, geometry calibration sources, Q-dependent standard uncertainties, large per-element source arrays, Q resolution (R19). Chunked processing with the flag on (D6). |
 
@@ -103,7 +103,7 @@ Unchanged from revision 4 where it applies:
 | SR5a | Processing-data scalar operands (`Divide`, `Multiply`, the self-absorption corrections) | S1-SRC | S–M | SR2, P3 (D11) | planned |
 | SR5b | Absorption-thickness step and derived-scalar tests | S1-SRC | M | SR5a, SR3, Q3, Q4 | planned |
 | SR6 | Joint reduction over repetitions (repetition covariance) | S1-SRC | M–L | SR3, Q3 | planned |
-| SR7a | Fits: the estimator sensitivity `S`, absolute covariance factor and inherited source sensitivities | S1-SRC | L, provisional | SR3, SR4, Q5 | planned |
+| SR7a | Fits: the estimator sensitivity `S` (linear and lognormal models, threshold checks), absolute covariance factor and inherited source sensitivities | S1-SRC | L, provisional | SR3, SR4, Q5 | planned |
 | SR7b | External standards: qualified references, calibration results and their import | S1-SRC | M | SR7a, OF2, Q6 | planned |
 | SR8a | Source-aware flat-plate self-absorption | S1-SRC | M | SR5a, Q7 | planned |
 | SR8b | Source-aware capillary self-absorption and sample-container corrections | S1-SRC | M–L | SR5a, Q7 | planned |
@@ -170,8 +170,8 @@ repository.
 | T1-04 | SR8a | |
 | T1-05 | SR5b | needs reductions (SR3) and the derived thickness; its memory assertion is V2 |
 | T1-06 | SR6 | the MOUSE value is checked again in V1 after EX1 |
-| T1-07 (a), (b) | SR7a | |
-| T1-07 (c) | OF1 | the `fit_input_reuse` flag |
+| T1-07 (a)–(c) | SR7a | |
+| T1-07 (d) | OF1 | the `fit_input_reuse` flag |
 | T1-08 | SR7b | the import uses the OF2 codec; reconciliation of exported tables is in T1-17 (a) |
 | T1-09 | SR4 | |
 | T1-10 | SR1 | the partial-rerun part uses F7 |
@@ -322,11 +322,15 @@ contract.
 - it produces their means and the factorised sources with their metadata, and carries responses to sources constant over the repetitions without counting them again.
 
 **SR7a. Fits.** S2.13, Q5:
-- **the sensitivity:** the estimator sensitivity `S = −(∂F/∂p)⁻¹ ∂F/∂u` of `models.scaling.fit_scale_factor_1d` at convergence. It covers the actual loss (default `huber`), the parameter-dependent weights `√(σ_ref² + (s σ_work)²)`, and inputs on both curves. It is computed analytically or by central-difference refitting, and validated against the other method. The frozen-Jacobian form is not sufficient: on a scale fit with nonzero residuals and a source on the working curve, it gives −0.06881 against −0.06904 from refitting;
+- **the sensitivity:** the estimator sensitivity `S = −(∂F/∂p)⁻¹ ∂F/∂u` at convergence, for both fit models:
+  - `models.scaling.fit_scale_factor_1d` (the `linear` model, used by SAXSess with `huber`), with its actual loss and the parameter-dependent weights `√(σ_ref² + (s σ_work)²)`, and inputs on both curves;
+  - `fit_lognormal_scale_factor_1d` (used by every I22 pipeline, which ignores `robust_loss`), with its data-dependent weights. Refitting gives a variance of 0.0108540 on Codex's probe, against 0.0107641 from the current formula.
+
+  `S` is computed analytically or by refitting, and validated against the other method. The frozen-Jacobian form is not sufficient: on a scale fit with nonzero residuals and a source on the working curve, it gives −0.06881 against −0.06904 from refitting;
+- **the threshold check:** the one-sided differences must agree with each other and with `S`, and converge under step halving; otherwise the fit raises. At a `huber` threshold the left and right derivatives differ (1/3 and 0 in Codex's three-point example), and a central difference reports their mean;
 - **the result:** `ScaleFitResult` returns the parameter order, the absolute covariance `S diag(v_stat) Sᵀ`, `S` for the declared sources, and the reduced χ². Today it keeps only marginal σ and always scales by the reduced χ²;
 - **the step:** `FindScaleFactor1D` exports the fit sources and the inherited responses, supports `fit_covariance: residual_scaled`, and raises on rank-deficient fits;
-- **the statistical σ:** `_combined_sigma` uses the selected statistical estimate instead of combining every key;
-- **the lognormal fitter:** it uses a different uncertainty convention; it is aligned with the rest or documented as out of scope.
+- **the statistical σ:** `_combined_sigma` uses the selected statistical estimate instead of combining every key.
 
 The size is provisional, pending the analytic-versus-refit choice.
 
@@ -382,7 +386,7 @@ equations (specification §6.4):
 - **the normalisation sources:** derive them from the per-repetition beam measurements (`T = c F_s / F_0`, `d = −ln(T / T_c) / μ`), or obtain them through the repetition covariance, as Q3 decides;
 - **the background transmission:** bind `T_c` as one source shared by the background branch's normalisation and the sample thickness;
 - **μ:** declare it per Q4;
-- **frame normalisation:** keep the per-frame flux normalisation (Q12); under the repetition route, attach the flux factor loadings to the per-frame flux as a uniform relative response, and document the overlap with the frame-scatter SEM;
+- **frame normalisation:** keep the per-frame flux normalisation (Q12). Under the repetition route, attach the flux factor loadings to the per-frame flux as a common fractional perturbation, and document that assumption;
 - **self-absorption:** account for the transmission used again in the self-absorption correction.
 
 **EX2a. SAXSess** and **EX2b. I22 SAXS.** The glassy-carbon calibration fits
@@ -399,8 +403,12 @@ what they mean for time averages and frame differences.
 **V1. Workflow validation.** T1-20 and T1-21 on the converted example
 pipelines, with the Monte Carlo harness of P4. It includes the migration report
 against the P2 baseline per instrument (re-derived quantities, unrounded
-inputs) and, for MOUSE, the Monte Carlo check of the overlap between the
-paired route and the frame-scatter SEM.
+inputs). The Monte Carlo samples the declared generative model, drawing each
+noise contribution once: per-frame flux under the declared flux error model,
+the elementary beam measurements, the intensities and the constant sources.
+It then reruns the whole pipeline, including the derivation of `T` and `d`. It
+checks the propagation, not the choice of model, which the pipeline
+documentation states.
 
 **V2. Memory.** T1-22 (a) and (b) on the converted pipelines against the P2
 baseline, in frame-equivalent bytes.
@@ -423,9 +431,15 @@ maintainer decides on the default; minor release with an
   only with the equation actually used. In the MOUSE files this includes a
   constant transmission correction and the background transmission.
 - **Repetition covariance from few, possibly drifting repetitions** (Q3).
-- **Fit sensitivities.** The example fits use the `huber` loss and
-  parameter-dependent weights; `S` must be validated against refitting
-  (SR7a, T1-07). Bounded parameters are not supported in the first delivery.
+- **Fit sensitivities.** SAXSess fits with the `huber` loss and
+  parameter-dependent weights; I22 fits with the `lognormal` model and
+  data-dependent weights. `S` must be validated against refitting, and fits
+  near a `huber` threshold raise (SR7a, T1-07). Bounded parameters are not
+  supported in the first delivery.
+- **Model assumptions in the examples.** The common fractional flux model of
+  the MOUSE paired route is an assumption, not a result (Q12).
+- **Conservative reuse flags** fire on disjoint pixel selections of one
+  measurement (§7); users need the documentation to read them.
 - **Estimator changes.** Converting a pipeline must not silently change its
   nominal estimator (Q12); migration differences are reported, not hidden.
 - **Memory** of responses during the 2D steps, and the number of live anchors
@@ -492,8 +506,10 @@ maintainer decides on the default; minor release with an
     residuals and a source on the working curve, the frozen-Jacobian form
     gives −0.06881 where refitting gives −0.06904. Implicit differentiation
     including the design term reproduces the refit.
-  - **Robust losses.** Every example fit uses the default `huber` loss, so the
-    first delivery cannot restrict itself to plain least squares.
+  - **Robust losses.** SAXSess fits with the default `huber` loss, so the
+    first delivery cannot restrict itself to plain least squares. (Revision 7
+    said every example fit uses `huber`; round 6 corrected this: I22 uses the
+    `lognormal` model.)
   - **Remaining points accepted:** Q12 changes the estimator; the
     S2.12 qualifications; the origin-tag semantics; the D9 preflight; per-key
     bindings and replacement measurements; the per-element memory class;
@@ -513,3 +529,27 @@ maintainer decides on the default; minor release with an
     - interface-shaping answers moved onto F2, F5 and F6, and Q12 onto P2 and
       P4;
     - D9 and D11 revised.
+- **(2026-11-08): review round 6** (Codex, on 2.2-draft and revision 7):
+  another focused round needed, on four narrow points. Claude verified each:
+  - **The `huber` threshold.** Codex's three-point example reproduces: the
+    left derivative is 1/3, the right is 0, and the central difference stays
+    at 1/6 for steps from 1e−2 to 1e−6.
+  - **I22.** Every I22 pipeline uses `fit_model: lognormal`, which ignores
+    `robust_loss`.
+  - **No SEM overlap.** MOUSE's frame averaging requests no scatter
+    estimator; the exported SEM is `IndexedAverager`'s within-bin scatter,
+    which a frame-common flux fluctuation does not affect.
+  - **Disjoint selections.** They share one measurement tag.
+- **(2026-11-08): revision 8** (Claude), for specification 2.3-draft:
+  - **Specification:**
+    - S2.13 gains differentiability conditions and one-sided checks that
+      raise at thresholds, and requires the `lognormal` model;
+    - §6.4 states the common fractional flux model as an assumption and
+      corrects the SEM description;
+    - §7 defines the reuse flags as conservative possible-reuse diagnostics,
+      records frame selections, and bounds the linear-map exemption;
+    - T1-07, T1-16 and T1-21 revised; Q5, Q11 and Q12 updated.
+  - **Plan:**
+    - SR7a covers both fit models;
+    - T1-07 (c) moves to SR7a, and the flag becomes (d) at OF1;
+    - EX1 and V1 rewritten for the flux model and the generative Monte Carlo.
