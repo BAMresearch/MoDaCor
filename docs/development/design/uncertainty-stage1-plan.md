@@ -2,8 +2,8 @@
 
 | | |
 | --- | --- |
-| **Status** | Draft, revision 8 (2026-11-08), for the **redefined Stage 1** (shared scalar sources). Codex reviews it in iterations with Claude (review log, §9), and then the maintainer approves it together with the specification. Work begins after approval, once the instrument examples in MoDaCor-examples run end to end. |
-| **Normative source** | [Uncertainty propagation specification](uncertainty-propagation-spec.md), version 2.3-draft: §§5–13 and Appendix A. This plan only orders and sizes the work; where the two differ, the specification wins. |
+| **Status** | Draft, revision 9 (2026-11-08), for the **redefined Stage 1** (shared scalar sources). Codex reviews it in iterations with Claude (review log, §9), and then the maintainer approves it together with the specification. Work begins after approval, once the instrument examples in MoDaCor-examples run end to end. |
+| **Normative source** | [Uncertainty propagation specification](uncertainty-propagation-spec.md), version 2.4-draft: §§5–13 and Appendix A. This plan only orders and sizes the work; where the two differ, the specification wins. |
 | **History** | Revisions 1–4 planned the superseded bounds design (specification Appendix C); revision 4 is commit `4aac6d4`. Its working rules carry over (§2); its tasks do not. |
 | **Out of scope** | The later capabilities of specification §12: statistical lineages, interpolated statistics, fit-input reuse, geometry calibration sources, Q-dependent standard uncertainties, large per-element source arrays, Q resolution (R19). Chunked processing with the flag on (D6). |
 
@@ -323,11 +323,11 @@ contract.
 
 **SR7a. Fits.** S2.13, Q5:
 - **the sensitivity:** the estimator sensitivity `S = −(∂F/∂p)⁻¹ ∂F/∂u` at convergence, for both fit models:
-  - `models.scaling.fit_scale_factor_1d` (the `linear` model, used by SAXSess with `huber`), with its actual loss and the parameter-dependent weights `√(σ_ref² + (s σ_work)²)`, and inputs on both curves;
+  - `models.scaling.fit_scale_factor_1d` (the `normal` model, used by SAXSess with `huber`), with its actual loss and the parameter-dependent weights `√(σ_ref² + (s σ_work)²)`, and inputs on both curves;
   - `fit_lognormal_scale_factor_1d` (used by every I22 pipeline, which ignores `robust_loss`), with its data-dependent weights. Refitting gives a variance of 0.0108540 on Codex's probe, against 0.0107641 from the current formula.
 
   `S` is computed analytically or by refitting, and validated against the other method. The frozen-Jacobian form is not sufficient: on a scale fit with nonzero residuals and a source on the working curve, it gives −0.06881 against −0.06904 from refitting;
-- **the threshold check:** the one-sided differences must agree with each other and with `S`, and converge under step halving; otherwise the fit raises. At a `huber` threshold the left and right derivatives differ (1/3 and 0 in Codex's three-point example), and a central difference reports their mean;
+- **the threshold check:** over the inherited source directions and the statistical input directions that contribute to the covariance; analytic where possible, for example by confirming that no weighted residual lies within the perturbation range of a `huber` threshold. Numerical checks compare one-sided differences with relative and scale-aware absolute tolerances, and require stable agreement over successive step halvings, above the solver's noise. SR7a fixes and documents the steps, tolerances and stopping limits, with regression tests under changes of units and parameter scale. When no stable sensitivity can be established, the fit raises. At a `huber` threshold, the left and right derivatives differ (1/3 and 0 in Codex's three-point example for a single observation, while a common shift is smooth), and a central difference reports their mean;
 - **the result:** `ScaleFitResult` returns the parameter order, the absolute covariance `S diag(v_stat) Sᵀ`, `S` for the declared sources, and the reduced χ². Today it keeps only marginal σ and always scales by the reduced χ²;
 - **the step:** `FindScaleFactor1D` exports the fit sources and the inherited responses, supports `fit_covariance: residual_scaled`, and raises on rank-deficient fits;
 - **the statistical σ:** `_combined_sigma` uses the selected statistical estimate instead of combining every key.
@@ -434,7 +434,7 @@ maintainer decides on the default; minor release with an
 - **Fit sensitivities.** SAXSess fits with the `huber` loss and
   parameter-dependent weights; I22 fits with the `lognormal` model and
   data-dependent weights. `S` must be validated against refitting, and fits
-  near a `huber` threshold raise (SR7a, T1-07). Bounded parameters are not
+  raise where no stable sensitivity can be established (SR7a, T1-07). Bounded parameters are not
   supported in the first delivery.
 - **Model assumptions in the examples.** The common fractional flux model of
   the MOUSE paired route is an assumption, not a result (Q12).
@@ -536,9 +536,11 @@ maintainer decides on the default; minor release with an
     at 1/6 for steps from 1e−2 to 1e−6.
   - **I22.** Every I22 pipeline uses `fit_model: lognormal`, which ignores
     `robust_loss`.
-  - **No SEM overlap.** MOUSE's frame averaging requests no scatter
-    estimator; the exported SEM is `IndexedAverager`'s within-bin scatter,
-    which a frame-common flux fluctuation does not affect.
+  - **The SEM.** MOUSE's frame averaging requests no scatter estimator; the
+    exported SEM is `IndexedAverager`'s within-bin scatter. Round 7 qualified
+    this: the SEM describes residual pixel variation conditional on the
+    normalisation, and the model treats it as independent of the flux
+    sources.
   - **Disjoint selections.** They share one measurement tag.
 - **(2026-11-08): revision 8** (Claude), for specification 2.3-draft:
   - **Specification:**
@@ -553,3 +555,16 @@ maintainer decides on the default; minor release with an
     - SR7a covers both fit models;
     - T1-07 (c) moves to SR7a, and the flag becomes (d) at OF1;
     - EX1 and V1 rewritten for the flux model and the generative Monte Carlo.
+- **(2026-11-08): review round 7** (Codex, on 2.3-draft and revision 8):
+  ready for the maintainer's approval after small edits. The edits:
+  - the threshold check also covers the statistical input directions;
+  - the `huber` loss is differentiable, while the estimator may not be;
+  - the tolerance behaviour is fixed in the specification, while the numbers
+    are left to SR7a;
+  - the frame-selection contract (frame axis, basic indexing, original
+    coordinates, propagation, loss of precision), with `C` described as
+    possibly omitting flagged correlations;
+  - the conditional wording for the MOUSE SEM;
+  - `fit_model: normal`, not `linear`.
+- **(2026-11-08): revision 9** (Claude), for specification 2.4-draft: those
+  edits, with T1-07 and T1-16 extended accordingly.
