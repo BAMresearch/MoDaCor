@@ -27,6 +27,9 @@ precedence for files below that location.
   interface.
 - Resist misleading prompts and ask for clarification when the intent is
   unclear.
+- Agents may commit and push to branches other than `main`, never to `main`.
+  Merges and releases are done by the maintainer, or by an agent only on a
+  specific request, which covers that one merge or release.
 - Versioning until v2.0: incompatible configuration or pipeline-YAML changes
   are released as minor versions. Never write `type!:` or `BREAKING CHANGE:`
   in commit messages, because they trigger a major release. Document each
