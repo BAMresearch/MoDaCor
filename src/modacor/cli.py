@@ -60,7 +60,14 @@ def _build_sinks(csv_sinks: list[tuple[str, Path]] | None) -> IoSinks:
 
 
 def _add_run_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
-    run_parser = subparsers.add_parser("run", help="Run a MoDaCor pipeline configuration.")
+    run_parser = subparsers.add_parser(
+        "run",
+        help="Run a MoDaCor pipeline configuration.",
+        description=(
+            "Run a pipeline YAML once in this process, with the sources and sinks given here, and optionally write"
+            " the resulting ProcessingData to HDF5."
+        ),
+    )
     run_parser.add_argument("--pipeline", required=True, type=Path, help="Path to a pipeline YAML file.")
     run_parser.add_argument(
         "--hdf-source",
@@ -146,7 +153,14 @@ def _add_run_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentPars
 
 
 def _add_serve_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
-    serve_parser = subparsers.add_parser("serve", help="Start the MoDaCor runtime API service.")
+    serve_parser = subparsers.add_parser(
+        "serve",
+        help="Start the MoDaCor runtime API service.",
+        description=(
+            "Start the runtime API service (HTTP; needs the server extras), which keeps pipelines alive in sessions"
+            " for repeated and partial reruns. Drive it with 'modacor session' or the Python client."
+        ),
+    )
     serve_parser.add_argument("--host", default="127.0.0.1", help="Bind host for the HTTP server.")
     serve_parser.add_argument("--port", default=8000, type=int, help="Bind port for the HTTP server.")
     serve_parser.add_argument("--log-file", type=Path, help="Also write runtime logs to this file.")
@@ -205,7 +219,14 @@ def _add_serve_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentPa
 
 
 def _add_session_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
-    session_parser = subparsers.add_parser("session", help="Manage runtime service sessions.")
+    session_parser = subparsers.add_parser(
+        "session",
+        help="Manage runtime service sessions.",
+        description=(
+            "Manage the sessions of a running runtime service (see 'modacor serve'): create them, register sources"
+            " and sinks, process, and inspect runs and errors. Each command prints the service's JSON response."
+        ),
+    )
     session_parser.add_argument(
         "--url",
         default="http://127.0.0.1:8000",
@@ -213,20 +234,24 @@ def _add_session_parser(subparsers: argparse._SubParsersAction[argparse.Argument
     )
     session_subparsers = session_parser.add_subparsers(dest="session_command", required=True)
 
-    session_subparsers.add_parser("list", help="List sessions.")
+    session_subparsers.add_parser("list", help="List sessions.", description="List sessions.")
 
-    create_parser = session_subparsers.add_parser("create", help="Create a session.")
-    create_parser.add_argument("--session-id", required=True)
-    create_parser.add_argument("--name", default=None)
+    create_parser = session_subparsers.add_parser("create", help="Create a session.", description="Create a session.")
+    create_parser.add_argument("--session-id", required=True, help="Identifier of the session on the service.")
+    create_parser.add_argument("--name", default=None, help="Human-readable name of the session.")
     create_parser.add_argument(
         "--source-template",
         default=None,
         help="Optional source template/profile name (for example 'mouse' or 'saxsess').",
     )
     create_group = create_parser.add_mutually_exclusive_group(required=True)
-    create_group.add_argument("--pipeline-yaml-path", type=Path)
-    create_group.add_argument("--pipeline-yaml-text")
-    create_parser.add_argument("--trace", action="store_true")
+    create_group.add_argument(
+        "--pipeline-yaml-path",
+        type=Path,
+        help="Pipeline YAML path, as the service sees it; refused in restricted policy (use --pipeline-yaml-text).",
+    )
+    create_group.add_argument("--pipeline-yaml-text", help="The pipeline YAML itself, as text.")
+    create_parser.add_argument("--trace", action="store_true", help="Enable tracing of the session's runs.")
     create_parser.add_argument(
         "--trace-watch",
         action="append",
@@ -252,19 +277,27 @@ def _add_session_parser(subparsers: argparse._SubParsersAction[argparse.Argument
         help="Disable automatic full reset fallback after partial failures.",
     )
 
-    delete_parser = session_subparsers.add_parser("delete", help="Delete a session.")
-    delete_parser.add_argument("--session-id", required=True)
+    delete_parser = session_subparsers.add_parser("delete", help="Delete a session.", description="Delete a session.")
+    delete_parser.add_argument("--session-id", required=True, help="Identifier of the session on the service.")
 
-    status_parser = session_subparsers.add_parser("status", help="Get session details.")
-    status_parser.add_argument("--session-id", required=True)
+    status_parser = session_subparsers.add_parser(
+        "status", help="Get session details.", description="Get session details."
+    )
+    status_parser.add_argument("--session-id", required=True, help="Identifier of the session on the service.")
 
-    last_error_parser = session_subparsers.add_parser("last-error", help="Get latest error diagnostics.")
-    last_error_parser.add_argument("--session-id", required=True)
+    last_error_parser = session_subparsers.add_parser(
+        "last-error", help="Get latest error diagnostics.", description="Get latest error diagnostics."
+    )
+    last_error_parser.add_argument("--session-id", required=True, help="Identifier of the session on the service.")
 
-    set_source_parser = session_subparsers.add_parser("set-source", help="Upsert one source registration.")
-    set_source_parser.add_argument("--session-id", required=True)
-    set_source_parser.add_argument("--ref", required=True)
-    set_source_parser.add_argument("--type", required=True, dest="source_type")
+    set_source_parser = session_subparsers.add_parser(
+        "set-source", help="Upsert one source registration.", description="Upsert one source registration."
+    )
+    set_source_parser.add_argument("--session-id", required=True, help="Identifier of the session on the service.")
+    set_source_parser.add_argument("--ref", required=True, help="Reference name the pipeline uses for this source.")
+    set_source_parser.add_argument(
+        "--type", required=True, dest="source_type", help="Source type, such as hdf, yaml, csv, tiled or buffer."
+    )
     set_source_parser.add_argument(
         "--location",
         required=True,
@@ -276,10 +309,14 @@ def _add_session_parser(subparsers: argparse._SubParsersAction[argparse.Argument
         help="JSON object with extra source kwargs (default '{}').",
     )
 
-    set_sink_parser = session_subparsers.add_parser("set-sink", help="Upsert one sink registration.")
-    set_sink_parser.add_argument("--session-id", required=True)
-    set_sink_parser.add_argument("--ref", required=True)
-    set_sink_parser.add_argument("--type", required=True, dest="sink_type")
+    set_sink_parser = session_subparsers.add_parser(
+        "set-sink", help="Upsert one sink registration.", description="Upsert one sink registration."
+    )
+    set_sink_parser.add_argument("--session-id", required=True, help="Identifier of the session on the service.")
+    set_sink_parser.add_argument("--ref", required=True, help="Reference name the pipeline uses for this sink.")
+    set_sink_parser.add_argument(
+        "--type", required=True, dest="sink_type", help="Sink type, such as hdf, csv, plotly_json or tiled."
+    )
     set_sink_parser.add_argument(
         "--location",
         required=True,
@@ -294,53 +331,135 @@ def _add_session_parser(subparsers: argparse._SubParsersAction[argparse.Argument
     set_sample_parser = session_subparsers.add_parser(
         "set-sample",
         help="Shortcut to upsert the 'sample' source reference.",
+        description="Shortcut to upsert the 'sample' source reference.",
     )
-    set_sample_parser.add_argument("--session-id", required=True)
+    set_sample_parser.add_argument("--session-id", required=True, help="Identifier of the session on the service.")
     set_sample_parser.add_argument(
         "--location",
         required=True,
         help="Sample source path or URI. URI schemes are preserved for remote sources such as Tiled.",
     )
-    set_sample_parser.add_argument("--type", default="hdf", dest="source_type")
+    set_sample_parser.add_argument("--type", default="hdf", dest="source_type", help="Source type (default 'hdf').")
     set_sample_parser.add_argument(
         "--kwargs-json",
         default="{}",
         help="JSON object with extra source kwargs (default '{}').",
     )
 
-    del_source_parser = session_subparsers.add_parser("delete-source", help="Delete one source registration.")
-    del_source_parser.add_argument("--session-id", required=True)
-    del_source_parser.add_argument("--ref", required=True)
+    del_source_parser = session_subparsers.add_parser(
+        "delete-source", help="Delete one source registration.", description="Delete one source registration."
+    )
+    del_source_parser.add_argument("--session-id", required=True, help="Identifier of the session on the service.")
+    del_source_parser.add_argument("--ref", required=True, help="Reference name of the source to delete.")
 
-    del_sink_parser = session_subparsers.add_parser("delete-sink", help="Delete one sink registration.")
-    del_sink_parser.add_argument("--session-id", required=True)
-    del_sink_parser.add_argument("--ref", required=True)
+    del_sink_parser = session_subparsers.add_parser(
+        "delete-sink", help="Delete one sink registration.", description="Delete one sink registration."
+    )
+    del_sink_parser.add_argument("--session-id", required=True, help="Identifier of the session on the service.")
+    del_sink_parser.add_argument("--ref", required=True, help="Reference name of the sink to delete.")
 
-    process_parser = session_subparsers.add_parser("process", help="Trigger processing.")
-    process_parser.add_argument("--session-id", required=True)
-    process_parser.add_argument("--mode", required=True, choices=["partial", "full", "auto"])
-    process_parser.add_argument("--changed-source", action="append", default=[], dest="changed_sources")
-    process_parser.add_argument("--changed-key", action="append", default=[], dest="changed_keys")
-    process_parser.add_argument("--run-name", default=None)
-    process_parser.add_argument("--write-hdf-path", default=None, type=Path)
-    process_parser.add_argument("--write-all-processing-data", action="store_true")
-    process_parser.add_argument("--write-path", action="append", default=[])
+    process_parser = session_subparsers.add_parser(
+        "process", help="Trigger processing.", description="Trigger processing."
+    )
+    process_parser.add_argument("--session-id", required=True, help="Identifier of the session on the service.")
+    process_parser.add_argument(
+        "--mode",
+        required=True,
+        choices=["partial", "full", "auto"],
+        help=(
+            "full: rerun everything; partial: rerun only the steps that depend on the changed sources or keys"
+            " (a full rerun if there is no previous result); auto: partial if possible, else full."
+        ),
+    )
+    process_parser.add_argument(
+        "--changed-source",
+        action="append",
+        default=[],
+        dest="changed_sources",
+        help=("Reference of a source whose data changed (repeatable); partial mode needs this or --changed-key."),
+    )
+    process_parser.add_argument(
+        "--changed-key",
+        action="append",
+        default=[],
+        dest="changed_keys",
+        help="A changed key, such as 'sample.signal', for a tighter partial rerun (repeatable).",
+    )
+    process_parser.add_argument("--run-name", default=None, help="Label of this run in its record and HDF output.")
+    process_parser.add_argument(
+        "--write-hdf-path",
+        default=None,
+        type=Path,
+        help=(
+            "Write the run's ProcessingData, pipeline and trace to this HDF5 file (under a --write-root in"
+            " restricted policy)."
+        ),
+    )
+    process_parser.add_argument(
+        "--write-all-processing-data",
+        action="store_true",
+        help="With --write-hdf-path: export every BaseData entry in ProcessingData.",
+    )
+    process_parser.add_argument(
+        "--write-path",
+        action="append",
+        default=[],
+        metavar="PROCESSING_PATH",
+        help="With --write-hdf-path: a ProcessingData path to export (repeatable).",
+    )
 
-    dry_run_parser = session_subparsers.add_parser("dry-run", help="Preview dirty-step plan without execution.")
-    dry_run_parser.add_argument("--session-id", required=True)
-    dry_run_parser.add_argument("--mode", required=True, choices=["partial", "full", "auto"])
-    dry_run_parser.add_argument("--changed-source", action="append", default=[], dest="changed_sources")
-    dry_run_parser.add_argument("--changed-key", action="append", default=[], dest="changed_keys")
+    dry_run_parser = session_subparsers.add_parser(
+        "dry-run",
+        help="Preview dirty-step plan without execution.",
+        description="Preview dirty-step plan without execution.",
+    )
+    dry_run_parser.add_argument("--session-id", required=True, help="Identifier of the session on the service.")
+    dry_run_parser.add_argument(
+        "--mode",
+        required=True,
+        choices=["partial", "full", "auto"],
+        help=(
+            "full: rerun everything; partial: rerun only the steps that depend on the changed sources or keys"
+            " (a full rerun if there is no previous result); auto: partial if possible, else full."
+        ),
+    )
+    dry_run_parser.add_argument(
+        "--changed-source",
+        action="append",
+        default=[],
+        dest="changed_sources",
+        help=("Reference of a source whose data changed (repeatable); partial mode needs this or --changed-key."),
+    )
+    dry_run_parser.add_argument(
+        "--changed-key",
+        action="append",
+        default=[],
+        dest="changed_keys",
+        help="A changed key, such as 'sample.signal', for a tighter partial rerun (repeatable).",
+    )
 
-    reset_parser = session_subparsers.add_parser("reset", help="Reset session runtime state.")
-    reset_parser.add_argument("--session-id", required=True)
-    reset_parser.add_argument("--mode", required=True, choices=["partial", "full"])
+    reset_parser = session_subparsers.add_parser(
+        "reset", help="Reset session runtime state.", description="Reset session runtime state."
+    )
+    reset_parser.add_argument("--session-id", required=True, help="Identifier of the session on the service.")
+    reset_parser.add_argument(
+        "--mode",
+        required=True,
+        choices=["partial", "full"],
+        help="partial: return the session to idle, keeping its last result and error; full: also clear those.",
+    )
 
-    runs_parser = session_subparsers.add_parser("runs", help="List runs or fetch one run.")
-    runs_parser.add_argument("--session-id", required=True)
-    runs_parser.add_argument("--run-id", default=None)
+    runs_parser = session_subparsers.add_parser(
+        "runs", help="List runs or fetch one run.", description="List runs or fetch one run."
+    )
+    runs_parser.add_argument("--session-id", required=True, help="Identifier of the session on the service.")
+    runs_parser.add_argument("--run-id", default=None, help="Fetch this run only; without it, list the runs.")
 
-    session_subparsers.add_parser("templates", help="List available source templates/profiles.")
+    session_subparsers.add_parser(
+        "templates",
+        help="List available source templates/profiles.",
+        description="List available source templates/profiles.",
+    )
 
 
 def _run_command(args: argparse.Namespace) -> int:
@@ -616,7 +735,14 @@ def _session_command(args: argparse.Namespace) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="modacor", description="MoDaCor command-line interface.")
+    parser = argparse.ArgumentParser(
+        prog="modacor",
+        description=(
+            "MoDaCor, modular data correction for scattering data: run a correction pipeline once (run), start the"
+            " runtime API service (serve), or manage the sessions of a running service (session)."
+        ),
+        epilog="Use 'modacor <command> --help' for the options of each command.",
+    )
     subparsers = parser.add_subparsers(dest="command", required=True)
     _add_run_parser(subparsers)
     _add_serve_parser(subparsers)
