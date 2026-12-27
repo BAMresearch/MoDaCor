@@ -96,6 +96,35 @@ class TestHDFSource(unittest.TestCase):
         np.testing.assert_array_equal(first, np.zeros(self.temp_dataset_shape))
         np.testing.assert_array_equal(second, first)
 
+    def test_get_data_with_none_reads_complete_dataset(self):
+        data_array = self.test_hdf_source.get_data(self.temp_dataset_name, load_slice=None)
+
+        self.assertEqual(self.temp_dataset_shape, data_array.shape)
+
+    def test_clear_cache_can_refresh_one_complete_dataset(self):
+        first = self.test_hdf_source.get_data(self.temp_dataset_name)
+
+        with h5py.File(self.temp_file_path, "r+") as hdf_file:
+            hdf_file[self.temp_dataset_name][0, 0] = 9.0
+
+        cached = self.test_hdf_source.get_data(self.temp_dataset_name)
+        self.test_hdf_source.clear_cache(self.temp_dataset_name)
+        refreshed = self.test_hdf_source.get_data(self.temp_dataset_name)
+
+        np.testing.assert_array_equal(cached, first)
+        self.assertEqual(9.0, refreshed[0, 0])
+
+    def test_clear_cache_keeps_metadata_unless_asked(self):
+        self.test_hdf_source.get_data(self.temp_dataset_name)
+        self.test_hdf_source._static_metadata_cache[f"{self.temp_dataset_name}@units"] = "m"
+
+        self.test_hdf_source.clear_cache()
+        self.assertEqual({}, self.test_hdf_source._data_cache)
+        self.assertIn(f"{self.temp_dataset_name}@units", self.test_hdf_source._static_metadata_cache)
+
+        self.test_hdf_source.clear_cache(self.temp_dataset_name, include_metadata=True)
+        self.assertEqual({}, self.test_hdf_source._static_metadata_cache)
+
     def test_get_data_shape(self):
         self.test_hdf_source._file_path = Path(self.temp_file_path)
         self.test_hdf_source._preload()
