@@ -23,6 +23,7 @@ chunked-beamline-validation
 external-parallel-runner
 pipeline-operations-backlog
 pipeline-foreach-expansion
+indexed-averager-batch-axes
 ```
 
 ## Completed documentation implementation record
