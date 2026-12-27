@@ -67,7 +67,7 @@ class HDFSource(IoSource):
     resource_location: Path | str | None = field(
         init=True, default=None, validator=validators.optional(validators.instance_of((Path, str)))
     )
-    _data_cache: dict[Any, np.ndarray] = field(init=False, factory=dict, validator=validators.instance_of(dict))
+    _data_cache: dict[str, np.ndarray] = field(init=False, factory=dict, validator=validators.instance_of(dict))
     _file_path: Path | None = field(
         init=False, default=None, validator=validators.optional(validators.instance_of(Path))
     )
@@ -143,6 +143,26 @@ class HDFSource(IoSource):
             except OSError as error:
                 _raise_hdf5_read_error(error)
         return np.array(self._data_cache[data_key], copy=True)
+
+    def clear_cache(self, data_key: str | None = None, *, include_metadata: bool = False) -> None:
+        """Discard cached complete reads, optionally for one dataset only.
+
+        Explicitly sliced reads are never cached. Metadata remains cached by
+        default because it is normally static and small.
+        """
+        if data_key is None:
+            self._data_cache.clear()
+            if include_metadata:
+                self._static_metadata_cache.clear()
+            return
+
+        self._data_cache.pop(data_key, None)
+        if include_metadata:
+            self._static_metadata_cache.pop(data_key, None)
+            attribute_prefix = f"{data_key}@"
+            for metadata_key in tuple(self._static_metadata_cache):
+                if metadata_key.startswith(attribute_prefix):
+                    self._static_metadata_cache.pop(metadata_key, None)
 
     def get_data_shape(self, data_key: str) -> tuple[int, ...]:
         normalized_key = str(data_key).strip().lstrip("/")
