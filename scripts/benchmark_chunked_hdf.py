@@ -333,18 +333,39 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--source-dataset", default="entry/data", help="Dataset within --source-hdf.")
     parser.add_argument("--output", type=Path, required=True, help="Assembled benchmark HDF5 file.")
     parser.add_argument("--report", type=Path, help="Optional JSON report path; JSON is always printed.")
-    parser.add_argument("--chunk-axis", type=int, default=0)
-    parser.add_argument("--chunk-size", type=int, default=1)
-    parser.add_argument("--rank-of-data", type=int, default=2)
-    parser.add_argument("--units", default="dimensionless")
+    parser.add_argument(
+        "--chunk-axis",
+        type=int,
+        default=0,
+        help="Axis split into chunks; must lie before the trailing data axes (default 0).",
+    )
+    parser.add_argument("--chunk-size", type=int, default=1, help="Entries along --chunk-axis per chunk (default 1).")
+    parser.add_argument(
+        "--rank-of-data",
+        type=int,
+        default=2,
+        help="Number of trailing axes that form one datum, such as 2 for detector images (default 2).",
+    )
+    parser.add_argument("--units", default="dimensionless", help="Units of the signal (default dimensionless).")
     parser.add_argument("--dtype", default="float32", help="Synthetic dtype; ignored for HDF input.")
-    parser.add_argument("--compression", choices=("none", "gzip", "lzf"), default="none")
-    parser.add_argument("--compression-level", type=int)
+    parser.add_argument(
+        "--compression", choices=("none", "gzip", "lzf"), default="none", help="Compression of the output dataset."
+    )
+    parser.add_argument("--compression-level", type=int, help="gzip level 0-9; only with --compression gzip.")
     parser.add_argument("--storage-chunks", type=_parse_int_tuple, help="Explicit HDF chunk shape; default is auto.")
-    parser.add_argument("--write-order", choices=("forward", "reverse"), default="forward")
-    parser.add_argument("--plan-id", default="benchmark")
-    parser.add_argument("--run-name", default="benchmark")
-    parser.add_argument("--overwrite", action="store_true")
+    parser.add_argument(
+        "--write-order",
+        choices=("forward", "reverse"),
+        default="forward",
+        help="Order in which the chunks are written; reverse tests out-of-order assembly.",
+    )
+    parser.add_argument("--plan-id", default="benchmark", help="Identifier of the chunk plan (default 'benchmark').")
+    parser.add_argument(
+        "--run-name",
+        default="benchmark",
+        help="Run name in the output, /processing/result/<run-name>/... (default 'benchmark').",
+    )
+    parser.add_argument("--overwrite", action="store_true", help="Replace an existing --output file.")
     return parser
 
 
