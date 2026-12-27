@@ -1,5 +1,29 @@
 # CHANGELOG
 
+## v1.18.0 (2026-12-27)
+
+### Bug fixes
+
+* fix: chunk planning fix for Q ([`4074f5b`](https://github.com/BAMresearch/MoDaCor/commit/4074f5bb5b2894805e9022bd677124f6fc20061e))
+
+* fix: start the runtime service when server/serve.py runs as a script ([`ca53b97`](https://github.com/BAMresearch/MoDaCor/commit/ca53b97ee14d3fba6fd4d8154902880cbc02b2af))
+
+### Continuous integration
+
+* ci: tag only the commit that set the release version ([`38adfcb`](https://github.com/BAMresearch/MoDaCor/commit/38adfcb9d894ebfab2ee8f7da93d55297b0cea41))
+
+### Documentation
+
+* docs: describe every command-line option in --help ([`9d42285`](https://github.com/BAMresearch/MoDaCor/commit/9d422858d9e979d179d302273163a8440d550a93))
+
+* docs: record the v1.17.1 publication and the release-tag fix ([`d7169bf`](https://github.com/BAMresearch/MoDaCor/commit/d7169bf00bb67aa297c49e10fff823bf3b696a47))
+
+* docs: regenerate the v1.17.1 changelog from its published tag ([`1c44e98`](https://github.com/BAMresearch/MoDaCor/commit/1c44e98e5a4d5515d6a2ac56010f4b760a7e3bc6))
+
+### Features
+
+* feat: HDFSource.clear_cache discards cached complete reads ([`f39c996`](https://github.com/BAMresearch/MoDaCor/commit/f39c99627883c1bc471399c907d917cd1bf5bac9))
+
 ## v1.17.1 (2026-11-07)
 
 ### Bug fixes
