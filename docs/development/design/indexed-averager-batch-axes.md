@@ -239,10 +239,12 @@ representation (Stage 1 of the uncertainty work) stays future work.
 **Known limitation: shared uncertainty terms.** `grouped_uncertainties` treats
 every named uncertainty term as independent between the points of a bin. A
 term that is shared by all points, such as the uncertainty of a transmission
-or flux that divides the whole image, can then come out too small. For equal
-weights and equal, same-sign sensitivities, it is too small by the square root
-of the number of points in the bin; with unequal intensities or weights the
-factor is smaller, and signed sensitivities can cancel. In a probe on main, an
+or flux that divides the whole image, then has its points' contributions to
+the bin mean added in quadrature instead of linearly. When all N points
+contribute equally, the term is √N too small; when the contributions differ
+but share one sign, it is too small by a factor between 1 and √N; when
+contributions of opposite sign partly cancel, it can be too small or too
+large. In a probe on main, an
 image of 1000 equally weighted pixels at 100 counts, divided by a
 dimensionless transmission of 0.5 ± 0.005 and averaged into one bin, gave a
 transmission term of 0.063 counts instead of 2.0 counts. Both modes inherit

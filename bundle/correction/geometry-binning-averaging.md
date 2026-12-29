@@ -37,7 +37,7 @@ Together they turn a 2D detector image into azimuthal or radial profiles.[^reduc
 
 - Psi comes from `arctan2`, in radians, in [−π, π]; bin edges must increase strictly, so no bin can span the ±π seam.[^code]
 - `IndexedAverager` flattens leading frame axes into one profile, emits only populated bins, raises when none remain, and rebuilds its pixel grouping on every call.[^code]
-- `IndexedAverager` treats every named uncertainty term as independent between the points of a bin. A term shared by all of them, such as the uncertainty of a transmission or flux that divides the whole image, can come out too small: by √N for a bin of N equally weighted points with equal sensitivities, by less otherwise. Stage 1 of the uncertainty work is the fix.[^code]
+- `IndexedAverager` treats every named uncertainty term as independent between the points of a bin. A term shared by all of them, such as the uncertainty of a transmission or flux that divides the whole image, can come out wrong, because the points' contributions to the bin mean are added in quadrature instead of linearly: √N too small when all N points contribute equally, too small by a factor between 1 and √N when the contributions differ but share one sign, and too small or too large when contributions of opposite sign partly cancel. Stage 1 of the uncertainty work is the fix.[^code]
 - `IndexedAverager` converts the index map through float64, so bin IDs above 2⁵³ can merge silently.[^code]
 - `IndexByCoordinate` infers its limits when they are not configured, and those differ between chunks for a coordinate that changes per frame.[^code]
 
