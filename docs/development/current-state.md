@@ -39,13 +39,13 @@ MoDaCor can do, capability by capability, with status and limits, see the
 
 ## Next steps
 
-1. Decide the open questions of
-   [PR 175](https://github.com/BAMresearch/MoDaCor/pull/175) (batch axes in
-   `IndexedAverager`, periodic coordinates, frame batches, a grouping cache),
-   then implement its milestones.
+1. Implement the milestones of the agreed
+   [batch-axes design](design/indexed-averager-batch-axes.md) (batch axes in
+   `IndexedAverager`, a faster grouping kernel, periodic coordinates, frame
+   batches), starting with `models.reduction`.
 2. Prepare the work plan for Stage 1 of the uncertainty redesign.
 
 ## Open questions
 
-- The open questions of [PR 175](https://github.com/BAMresearch/MoDaCor/pull/175),
-  listed at the end of its proposed design record.
+- The open questions listed at the end of the
+  [batch-axes design](design/indexed-averager-batch-axes.md).

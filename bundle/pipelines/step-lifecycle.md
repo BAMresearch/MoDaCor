@@ -39,7 +39,7 @@ Prepared data is the designed place for state that a step reuses across calls, s
 
 * **Part of:** [Running pipelines locally](running-pipelines.md)
 * **See also:** [Runtime service: sessions, run modes and rollback](runtime-service.md)
-* **See also:** [Caching the averager's pixel grouping](../correction/averager-grouping-cache.md)
+* **See also:** [Grouping pixels into bins in IndexedAverager](../correction/averager-grouping-kernel.md)
 
 <!-- Footnotes from `sources`, written by tools/bsb_footnotes.py: edit `sources`, not these lines. -->
 
