@@ -17,6 +17,10 @@ __all__ = [
     "weighted_axis_reduction",
     "scalar_weight_reduction",
     "GroupedObservations",
+    "LOOKUP_TABLE_MIN_RANGE",
+    "bin_domain",
+    "dense_positions",
+    "lookup_table_fits",
     "grouped_scatter_statistics",
     "grouped_uncertainties",
     "group_observations",
@@ -220,6 +224,76 @@ class GroupedObservations:
     sum_squared_weights: np.ndarray
 
 
+# The lookup-table kernel indexes two tables by the bin ID itself, so their length is the ID range R (the largest
+# ID plus 1), not the number of bins. It is used for integer IDs while R <= max(N, LOOKUP_TABLE_MIN_RANGE) for N
+# points; each table holds R entries of 8 bytes. Larger, sparse ID ranges and non-integer IDs take the sorted-unique
+# fallback.
+LOOKUP_TABLE_MIN_RANGE = 1 << 16
+
+
+def lookup_table_fits(id_range: int, n_points: int) -> bool:
+    """Whether tables of length ``id_range`` are within the lookup-table kernel's allocation bound."""
+    return id_range <= max(n_points, LOOKUP_TABLE_MIN_RANGE)
+
+
+def _integer_ids(*arrays: np.ndarray) -> bool:
+    """Whether every array holds integer IDs, the only dtype the lookup tables accept."""
+    return all(np.asarray(a).dtype.kind in "iu" for a in arrays)
+
+
+def bin_domain(indices: np.ndarray) -> np.ndarray:
+    """Every non-negative ID in an index map, sorted, before any filtering by value, mask or weight.
+
+    Raises ``ValueError`` when the map holds no non-negative ID: there is then no bin grid to fill.
+    """
+    ids = np.asarray(indices).ravel()
+    ids = ids[ids >= 0]
+    if ids.size == 0:
+        raise ValueError("the index map holds no non-negative bin ID.")
+    if _integer_ids(ids):
+        id_range = int(ids.max()) + 1
+        if lookup_table_fits(id_range, ids.size):
+            return np.flatnonzero(np.bincount(ids, minlength=id_range))
+    return np.unique(ids)
+
+
+def dense_positions(ids: np.ndarray, domain: np.ndarray) -> np.ndarray:
+    """Position of each ID in a sorted, unique domain; -1 where the ID is not in the domain."""
+    ids = np.asarray(ids)
+    domain = np.asarray(domain)
+    if domain.size == 0 or ids.size == 0:
+        return np.full(ids.shape, -1, dtype=np.intp)
+    id_range = int(domain[-1]) + 1 if _integer_ids(domain) else 0
+    if _integer_ids(ids, domain) and domain[0] >= 0 and lookup_table_fits(id_range, ids.size):
+        table = np.full(id_range, -1, dtype=np.intp)
+        table[domain] = np.arange(domain.size, dtype=np.intp)
+        if ids.min() >= 0 and ids.max() < id_range:
+            return table[ids]
+        positions = np.full(ids.shape, -1, dtype=np.intp)
+        in_range = (ids >= 0) & (ids < id_range)
+        positions[in_range] = table[ids[in_range]]
+        return positions
+    positions = np.searchsorted(domain, ids)
+    clipped = np.minimum(positions, domain.size - 1)
+    found = domain[clipped] == ids
+    return np.where(found, clipped, -1)
+
+
+def _populated_ids(ids: np.ndarray) -> np.ndarray:
+    """Sorted unique IDs of the contributing observations."""
+    if _integer_ids(ids) and ids.min() >= 0:
+        id_range = int(ids.max()) + 1
+        if lookup_table_fits(id_range, ids.size):
+            return np.flatnonzero(np.bincount(ids, minlength=id_range)).astype(ids.dtype, copy=False)
+    return np.unique(ids)
+
+
+def _per_group(numerator: np.ndarray, sum_weights: np.ndarray) -> np.ndarray:
+    """``numerator / sum_weights``, NaN without a warning where a group has no weight."""
+    with np.errstate(divide="ignore", invalid="ignore"):
+        return np.where(sum_weights == 0.0, np.nan, numerator / sum_weights)
+
+
 def grouped_scatter_statistics(
     values: np.ndarray,
     means: np.ndarray,
@@ -228,6 +302,7 @@ def grouped_scatter_statistics(
     sum_weights: np.ndarray,
     sum_squared_weights: np.ndarray,
 ) -> tuple[np.ndarray, np.ndarray]:
+    """Scatter-derived SEM and STD per group; NaN for groups with an effective sample size of 1 or less."""
     deviations = values - means[dense_indices]
     squared_deviation_sum = np.bincount(
         dense_indices,
@@ -247,45 +322,91 @@ def grouped_scatter_statistics(
 
 
 def grouped_uncertainties(
-    components: Mapping[str, np.ndarray], *, dense_indices: np.ndarray, weights: np.ndarray, sum_weights: np.ndarray
+    components: Mapping[str, np.ndarray],
+    *,
+    dense_indices: np.ndarray,
+    weights: np.ndarray,
+    sum_weights: np.ndarray,
+    sum_squared_weights: np.ndarray | None = None,
 ) -> dict[str, np.ndarray]:
-    """Propagate selected independent sigmas through grouped weighted means."""
+    """Propagate selected independent sigmas through grouped weighted means.
+
+    A component is either one sigma per selected observation, or a single value shared by all of them (size 1).
+    Both are treated as independent between observations, so a shared sigma gives ``sigma * sqrt(sum w**2) /
+    sum w``: the same as broadcasting it, up to rounding, without building the full array. Where that shortcut
+    could differ (a non-finite sigma or squared sigma, or a sum of squared weights that overflows), the shared sigma
+    is broadcast instead. Groups without weight get NaN.
+    """
     result: dict[str, np.ndarray] = {}
+    squared_weights = None
     for name, selected in components.items():
+        selected = np.asarray(selected)
+        if squared_weights is None:
+            squared_weights = weights**2
+        if selected.size == 1:
+            shared = np.float64(selected.reshape(()))
+            if sum_squared_weights is None:
+                sum_squared_weights = np.bincount(dense_indices, weights=squared_weights, minlength=sum_weights.size)
+            with np.errstate(over="ignore"):
+                shortcut = np.isfinite(shared**2) and bool(np.all(np.isfinite(sum_squared_weights)))
+            if shortcut:
+                result[name] = _per_group(np.sqrt(sum_squared_weights * shared**2), sum_weights)
+                continue
+            selected = np.full(weights.shape, shared)
         variance_sum = np.bincount(
             dense_indices,
-            weights=(weights**2) * (selected**2),
+            weights=squared_weights * (selected**2),
             minlength=sum_weights.size,
         )
-        result[name] = np.sqrt(variance_sum) / sum_weights
+        result[name] = _per_group(np.sqrt(variance_sum), sum_weights)
     return result
 
 
 def group_observations(
-    indices: np.ndarray, values: np.ndarray, axis_values: np.ndarray | None, weights: np.ndarray, valid: np.ndarray
+    indices: np.ndarray,
+    values: np.ndarray,
+    axis_values: np.ndarray | None,
+    weights: np.ndarray,
+    valid: np.ndarray,
+    *,
+    domain: np.ndarray | None = None,
 ) -> GroupedObservations:
-    """Select populated bins and accumulate their first weight moments."""
-    contributing = valid & (weights > 0.0)
-    if not np.any(contributing):
-        raise ValueError("IndexedAverager: no valid observations with positive weight remain.")
+    """Select the observations of each bin and accumulate their first weight moments.
 
-    populated_bin_ids = np.unique(indices[contributing])
-    selection = valid & np.isin(indices, populated_bin_ids)
-    selected_indices = indices[selection]
-    dense_indices = np.searchsorted(populated_bin_ids, selected_indices)
-    selected_weights = weights[selection]
-    selected_values = values[selection]
-    n_bins = populated_bin_ids.size
+    Without ``domain``, the bins are those that receive at least one valid observation with a positive weight, and
+    an input without any raises ``ValueError``. With ``domain`` (sorted, unique IDs, as from ``bin_domain``), the
+    bins are exactly the domain's, in its order: bins without weight are kept, with zero weight sums, and nothing
+    raises. In both modes a valid observation whose ID is not a bin is left out.
+    """
+    valid_positions = np.flatnonzero(valid)
+    valid_ids = indices[valid_positions]
+    if domain is None:
+        contributing = weights[valid_positions] > 0.0
+        if not np.any(contributing):
+            raise ValueError("IndexedAverager: no valid observations with positive weight remain.")
+        bin_ids = _populated_ids(valid_ids[contributing])
+    else:
+        bin_ids = np.asarray(domain)
+        if bin_ids.ndim != 1 or np.any(np.diff(bin_ids) <= 0):
+            raise ValueError("The bin domain must be a one-dimensional array of sorted, unique IDs.")
+    dense_all = dense_positions(valid_ids, bin_ids)
+    keep = dense_all >= 0
+    selected_positions = valid_positions[keep]
+    dense_indices = dense_all[keep]
+    selection = np.zeros(indices.shape, dtype=bool)
+    selection[selected_positions] = True
+    selected_weights = weights[selected_positions]
+    n_bins = bin_ids.size
 
     sum_weights = np.bincount(dense_indices, weights=selected_weights, minlength=n_bins)
     sum_squared_weights = np.bincount(dense_indices, weights=selected_weights**2, minlength=n_bins)
     return GroupedObservations(
-        bin_ids=populated_bin_ids,
+        bin_ids=bin_ids,
         selection=selection,
         dense_indices=dense_indices,
         weights=selected_weights,
-        values=selected_values,
-        axis_values=None if axis_values is None else axis_values[selection],
+        values=values[selected_positions],
+        axis_values=None if axis_values is None else axis_values[selected_positions],
         sum_weights=sum_weights,
         sum_squared_weights=sum_squared_weights,
     )
@@ -316,5 +437,5 @@ def grouped_weights(
 def grouped_mean(
     values: np.ndarray, dense_indices: np.ndarray, weights: np.ndarray, sum_weights: np.ndarray
 ) -> np.ndarray:
-    """Return a weighted mean for each populated dense bin."""
-    return np.bincount(dense_indices, weights=weights * values, minlength=sum_weights.size) / sum_weights
+    """Return a weighted mean for each dense bin; NaN for bins without weight."""
+    return _per_group(np.bincount(dense_indices, weights=weights * values, minlength=sum_weights.size), sum_weights)

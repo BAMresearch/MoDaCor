@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import warnings
+from decimal import Decimal
+
 import numpy as np
 import pytest
 from numpy.testing import assert_allclose, assert_array_equal
@@ -246,3 +249,76 @@ def test_stage0_batch_legacy_fold_uses_same_global_for_sem_and_std(caplog):
     records = [r for r in caplog.records if "legacy fold" in r.message]
     assert len(records) == 1
     assert "SEM" in records[0].message and "STD" in records[0].message
+
+
+@pytest.mark.parametrize(
+    "index_map",
+    [
+        np.array([0, 0, 2**53, 1], dtype=np.int64),
+        np.array([0, 0, 2**53, 1], dtype=np.uint64),
+        np.array([0, 0, 2**64 - 1, 1], dtype=np.uint64),
+        np.array([0.0, 0.0, 2.0**53, 1.0]),
+        np.array([0.0, np.nan, 1e300, 1.0]),
+        np.array([0, 0, 2**53, 2**53 + 1], dtype=object),
+        np.array(["0", "0", "9007199254740993", "1"]),
+        np.array(["0", "0", "1e309", "1"]),
+        np.array([0, 0, Decimal("1e309"), 1], dtype=object),
+    ],
+)
+def test_bin_ids_from_2_to_the_53_raise_before_conversion(index_map):
+    with pytest.raises(ValueError, match=r"2\*\*53"):
+        IndexedAverager(configuration={"axis_key": None})._reduce_bundle(_bundle(indices=index_map))
+
+
+@pytest.mark.parametrize("dtype", [np.int64, np.uint64, np.float64])
+def test_bin_id_just_below_2_to_the_53_still_works(dtype):
+    index_map = np.array([0, 0, 2**53 - 1, 2**53 - 1], dtype=dtype)
+    result = IndexedAverager(configuration={"axis_key": None})._reduce_bundle(_bundle(indices=index_map))
+    assert_array_equal(result["bin_id"].signal, [0, 2**53 - 1])
+    assert_allclose(result["signal"].signal, [1.5, 3.5])
+
+
+def test_non_finite_and_infinite_float_ids_are_left_out():
+    index_map = np.array([0.0, np.inf, -np.inf, np.nan])
+    result = IndexedAverager(configuration={"axis_key": None})._reduce_bundle(_bundle(indices=index_map))
+    assert_array_equal(result["bin_id"].signal, [0])
+    assert_allclose(result["signal"].signal, [1.0])
+
+
+def test_complex_index_map_is_converted_once():
+    index_map = np.array([0, 0, 1, 1], dtype=complex)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        result = IndexedAverager(configuration={"axis_key": None})._reduce_bundle(_bundle(indices=index_map))
+    assert len([w for w in caught if issubclass(w.category, np.exceptions.ComplexWarning)]) == 1
+    assert_array_equal(result["bin_id"].signal, [0, 1])
+
+
+def test_integer_and_float_index_maps_give_identical_results():
+    integer = IndexedAverager(configuration={})._reduce_bundle(_bundle(indices=np.array([1, -1, 1, 4])))
+    floating = IndexedAverager(configuration={})._reduce_bundle(_bundle(indices=np.array([1.0, -1.0, 1.0, 4.0])))
+    for key in ("signal", "Q", "bin_id", "bin_count", "sum_weights"):
+        assert_array_equal(integer[key].signal, floating[key].signal)
+
+
+def test_size_one_uncertainty_matches_its_broadcast_and_rejects_extra_dimensions():
+    def reduce(uncertainty):
+        bundle = _bundle(weights=(1.0, 2.0, 1.0, 3.0))
+        bundle["signal"].uncertainties["shared"] = uncertainty
+        return IndexedAverager(configuration={})._reduce_bundle(bundle)["signal"].uncertainties["shared"]
+
+    assert_allclose(reduce(np.array([0.3])), reduce(np.full(4, 0.3)), rtol=1e-13, atol=0)
+    assert_allclose(reduce(np.array(0.3)), reduce(np.full(4, 0.3)), rtol=1e-13, atol=0)
+    with pytest.raises(ValueError, match="cannot broadcast"):
+        reduce(np.full((1, 1), 0.3))
+
+
+def test_low_precision_float_index_map_needs_no_warning():
+    import warnings
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        result = IndexedAverager(configuration={"axis_key": None})._reduce_bundle(
+            _bundle(indices=np.array([0, 0, 1, 1], dtype=np.float16))
+        )
+    assert_array_equal(result["bin_id"].signal, [0, 1])

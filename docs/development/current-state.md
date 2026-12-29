@@ -42,7 +42,8 @@ MoDaCor can do, capability by capability, with status and limits, see the
 1. Implement the milestones of the agreed
    [batch-axes design](design/indexed-averager-batch-axes.md) (batch axes in
    `IndexedAverager`, a faster grouping kernel, periodic coordinates, frame
-   batches), starting with `models.reduction`.
+   batches). Milestone 1 (the grouping kernel in `models.reduction` and the
+   limit on bin IDs) is done; milestone 2 (`preserve_batch_axes`) is next.
 2. Prepare the work plan for Stage 1 of the uncertainty redesign.
 
 ## Open questions

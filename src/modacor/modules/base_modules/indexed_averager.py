@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 __all__ = ["IndexedAverager"]
-__version__ = "20261103.2"
+__version__ = "20261229.1"
 
 from pathlib import Path
 
@@ -25,6 +25,10 @@ from modacor.models.reduction import (
 )
 from modacor.models.uncertainty import with_uncertainty_estimates
 from modacor.modules.helpers import normalize_str_list
+
+# Bin IDs of 2**53 and above are rejected: float64 cannot represent every integer above it, and an ID range that
+# large points to a mistake in the index map rather than to a real bin grid.
+MAX_BIN_ID = 2**53
 
 _DIAGNOSTIC_KEYS = (
     "bin_count",
@@ -55,6 +59,55 @@ def _broadcast(array: np.ndarray, shape: tuple[int, ...], description: str) -> n
         raise ValueError(f"IndexedAverager: {description} cannot broadcast to value shape {shape}.") from exc
 
 
+def _check_bin_id_range(index_signal: np.ndarray, index_key: str) -> np.ndarray | None:
+    """Reject bin IDs of ``MAX_BIN_ID`` and above, before the map is converted.
+
+    Returns the map converted to float64 when it is neither integer nor boolean and converts, so that the caller
+    converts it only once (a complex map warns once per conversion); otherwise ``None``.
+    """
+    raw = np.asarray(index_signal)
+    converted = None
+    if raw.size == 0 or raw.dtype.kind == "b":
+        return None
+    if raw.dtype.kind in "iu":
+        too_large = int(raw.max()) >= MAX_BIN_ID
+    else:
+        # Floating-point, object and string maps: rounding to float64 never takes a value of 2**53 or more below
+        # 2**53, so checking the converted values is exact for the limit. An infinite float stays an invalid ID, as
+        # before; in an object or string map, +inf can also come from a number too large for float64 ("1e309"),
+        # so it counts as too large there. A map that cannot be converted raises later, as before.
+        try:
+            converted = raw.astype(np.float64)
+        except (TypeError, ValueError):
+            return None
+        with np.errstate(invalid="ignore"):
+            at_or_above = converted >= np.float64(MAX_BIN_ID)
+        if raw.dtype.kind not in "OSU":
+            at_or_above &= np.isfinite(converted)
+        too_large = bool(np.any(at_or_above))
+    if too_large:
+        raise ValueError(
+            f"IndexedAverager: index {index_key!r} holds bin IDs of 2**53 (about 9e15) or more, which are not "
+            "supported. A bin grid that large is almost certainly a mistake in the index map: check how the bins "
+            "are numbered."
+        )
+    return converted
+
+
+def _component(uncertainty: np.ndarray, shape: tuple[int, ...], selection: np.ndarray, name: str) -> np.ndarray:
+    """One uncertainty component for the selected observations; a size-one component stays a single value."""
+    array = np.asarray(uncertainty)
+    if array.size == 1:
+        try:
+            broadcast_shape = np.broadcast_shapes(array.shape, shape)
+        except ValueError:
+            broadcast_shape = None
+        if broadcast_shape != tuple(shape):
+            raise ValueError(f"IndexedAverager: uncertainty {name!r} cannot broadcast to value shape {shape}.")
+        return array.reshape(1)
+    return _broadcast(array, shape, f"uncertainty {name!r}")[selection]
+
+
 def _propagate_uncertainties(
     data: BaseData,
     *,
@@ -63,12 +116,18 @@ def _propagate_uncertainties(
     dense_indices: np.ndarray,
     weights: np.ndarray,
     sum_weights: np.ndarray,
+    sum_squared_weights: np.ndarray,
 ) -> dict[str, np.ndarray]:
     components = {
-        name: _broadcast(uncertainty, shape, f"uncertainty {name!r}")[selection]
-        for name, uncertainty in data.uncertainties.items()
+        name: _component(uncertainty, shape, selection, name) for name, uncertainty in data.uncertainties.items()
     }
-    return grouped_uncertainties(components, dense_indices=dense_indices, weights=weights, sum_weights=sum_weights)
+    return grouped_uncertainties(
+        components,
+        dense_indices=dense_indices,
+        weights=weights,
+        sum_weights=sum_weights,
+        sum_squared_weights=sum_squared_weights,
+    )
 
 
 class IndexedAverager(ProcessStep):
@@ -246,14 +305,22 @@ class IndexedAverager(ProcessStep):
         axis = None if axis_key is None else bundle[axis_key]
         shape = value.shape
         value_values = np.asarray(value.signal, dtype=float).ravel()
-        raw_indices = _broadcast(bundle[index_key].signal, shape, f"index {index_key!r}").astype(float)
-
-        finite_indices = np.isfinite(raw_indices)
-        nonnegative_indices = finite_indices & (raw_indices >= 0.0)
-        if np.any(nonnegative_indices & (raw_indices != np.floor(raw_indices))):
-            raise ValueError("IndexedAverager: non-negative index values must be integers.")
-        indices = np.full(raw_indices.shape, -1, dtype=np.int64)
-        indices[finite_indices] = raw_indices[finite_indices].astype(np.int64)
+        index_signal = bundle[index_key].signal
+        converted_index = _check_bin_id_range(index_signal, index_key)
+        if np.asarray(index_signal).dtype.kind in "iu":
+            # Integer maps need no conversion through float64: every ID is below MAX_BIN_ID here.
+            indices = _broadcast(index_signal, shape, f"index {index_key!r}").astype(np.int64)
+            nonnegative_indices = indices >= 0
+            indices[~nonnegative_indices] = -1
+        else:
+            source = index_signal if converted_index is None else converted_index
+            raw_indices = _broadcast(source, shape, f"index {index_key!r}").astype(float)
+            finite_indices = np.isfinite(raw_indices)
+            nonnegative_indices = finite_indices & (raw_indices >= 0.0)
+            if np.any(nonnegative_indices & (raw_indices != np.floor(raw_indices))):
+                raise ValueError("IndexedAverager: non-negative index values must be integers.")
+            indices = np.full(raw_indices.shape, -1, dtype=np.int64)
+            indices[finite_indices] = raw_indices[finite_indices].astype(np.int64)
 
         valid = nonnegative_indices & np.isfinite(value_values)
         axis_values = None
@@ -335,6 +402,7 @@ class IndexedAverager(ProcessStep):
             dense_indices=grouped.dense_indices,
             weights=grouped.weights,
             sum_weights=grouped.sum_weights,
+            sum_squared_weights=grouped.sum_squared_weights,
         )
         axis_uncertainties = (
             {}
@@ -346,6 +414,7 @@ class IndexedAverager(ProcessStep):
                 dense_indices=grouped.dense_indices,
                 weights=grouped.weights,
                 sum_weights=grouped.sum_weights,
+                sum_squared_weights=grouped.sum_squared_weights,
             )
         )
 
