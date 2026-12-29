@@ -1,0 +1,17 @@
+# Keeps the shared agent skills in .agents/skills/ in step with the
+# release of BAMresearch/agent-baseline named in .agents/settings.yml, and
+# proposes the newest release. Opens a pull request; never merges it.
+name: Sync shared skills
+
+on:
+  schedule:
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  sync:
+    uses: BAMresearch/agent-baseline/.github/workflows/sync-skills.yml@main

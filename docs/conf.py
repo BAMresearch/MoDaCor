@@ -28,6 +28,8 @@ myst_enable_extensions = [
     "linkify",
 ]
 myst_heading_anchors = 3
+# Render GitHub-style ```mermaid fences as diagrams (sphinxcontrib.mermaid).
+myst_fence_as_directive = ["mermaid"]
 inheritance_edge_attrs = dict(color="gray")  # readable in darkmode too
 autosummary_generate = True  # Turn on sphinx.ext.autosummary
 autosummary_generate_overwrite = True

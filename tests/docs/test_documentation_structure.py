@@ -3,6 +3,8 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
+import pytest
+
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 DOCS_ROOT = PROJECT_ROOT / "docs"
 
@@ -62,22 +64,32 @@ def test_primary_navigation_and_examples_repository_are_present():
 
 
 def test_agents_documentation_references_use_current_paths():
+    project_skill_path = PROJECT_ROOT / ".agents/skills/project/SKILL.md"
+    if not project_skill_path.exists():
+        pytest.skip("The agent skills are in a repository checkout, not in the sdist.")
     agents = (PROJECT_ROOT / "AGENTS.md").read_text(encoding="utf-8")
-    assert "/Users/" not in agents
-    assert "https://github.com/BAMResearch/MoDaCor-examples" in agents
+    project_skill = project_skill_path.read_text(encoding="utf-8")
+    assert ".agents/skills/project/SKILL.md" in agents
+    assert "agent-baseline: start" in agents
 
-    for retired_prefix in (
-        "docs/extending/",
-        "docs/design/completed/",
-        "docs/getting_started/",
-        "docs/pipeline_operations/",
-    ):
-        assert retired_prefix not in agents
+    for text in (agents, project_skill):
+        assert "/Users/" not in text
+        assert "https://github.com/BAMResearch/MoDaCor-examples" in text
+        for retired_prefix in (
+            "docs/extending/",
+            "docs/design/completed/",
+            "docs/getting_started/",
+            "docs/pipeline_operations/",
+        ):
+            assert retired_prefix not in text
 
     for current_path in (
         "docs/development/module-author-guide.md",
         "docs/development/contribution-checklist.md",
         "docs/development/io-source-sink-guide.md",
         "docs/development/design/completed/code-coherence.md",
+        "docs/development/current-state.md",
+        "docs/development/architecture.md",
     ):
-        assert current_path in agents
+        assert current_path in project_skill
+        assert (PROJECT_ROOT / current_path).exists(), current_path

@@ -207,6 +207,13 @@ upload_to_vcs_release = false
 [tool.semantic_release.branches.main]
 match = "main"
 
+[tool.check-manifest]
+# The shared agent skills are development tooling, not part of the sdist.
+ignore = [
+    ".agents/**",
+    ".claude/**",
+]
+
 [tool.black]
 line-length = 120
 preview = true
