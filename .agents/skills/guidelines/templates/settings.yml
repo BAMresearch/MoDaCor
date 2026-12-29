@@ -1,0 +1,12 @@
+# Settings for the shared agent skills (BAMresearch/agent-baseline).
+# The sync workflow reads this file; see that repository's README.
+skills:
+  # Where the shared skills come from, and which release. Pin a tag; the
+  # sync opens a pull request when a newer one is named here or when the
+  # skills at this tag differ from the copies in this repository.
+  baseline: BAMresearch/agent-baseline
+  ref: v0.1.0
+  # The shared skills this repository takes: "all", or a list of names.
+  use: all
+  # Shared skills this repository does not take.
+  ignore: []

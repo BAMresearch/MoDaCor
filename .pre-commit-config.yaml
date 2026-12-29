@@ -2,7 +2,11 @@
 #   pre-commit install
 # To update the pre-commit hooks run:
 #   pre-commit install-hooks
-exclude: '^(\.tox|ci/templates|\.bumpversion\.cfg|testdata|docs/\w+\.xml|\w+\.drawio)(/|$)'
+# The shared agent skills in .agents/skills/ are copies kept by the sync from
+# BAMresearch/agent-baseline: leave them as they are. The names are those in
+# .agents/skills/.baseline; update this list when the installed selection
+# changes. The project skill, and any other skill of our own, stay checked.
+exclude: '^(\.tox|ci/templates|\.bumpversion\.cfg|testdata|docs/\w+\.xml|\w+\.drawio|\.agents/skills/(\.baseline|bsb|documentation|guidelines|housekeeping|project-bundle|release))(/|$)'
 repos:
   - repo: https://github.com/pre-commit/pre-commit-hooks
     rev: v6.0.0
