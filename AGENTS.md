@@ -8,6 +8,9 @@ The working rules come from the shared skills (see below) and from MoDaCor's
 own `project` skill, [`.agents/skills/project/SKILL.md`](.agents/skills/project/SKILL.md),
 which wins where it says more. It holds:
 
+- where to start: the project bundle, [`bundle/index.md`](bundle/index.md),
+  lists what MoDaCor can already do, with status and limits; read it before
+  designing a change;
 - the commands and checks (`uv sync --locked --all-extras`, then the full
   checks before committing);
 - the design contracts to read before changing a module or shared component,

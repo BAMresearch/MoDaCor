@@ -17,10 +17,12 @@ it. Keep it short and current: rewrite what is out of date.
 - Plans and design records: `docs/development/design/` (index:
   `docs/development/design/index.md`); finished ones in
   `docs/development/design/completed/`.
-- MoDaCor has a lot of modules and features already. Read up on the
-  available methods (`docs/modules/`, the generated reference in
-  `docs/reference/modules/`) before writing code for something that may
-  exist.
+- **What MoDaCor can already do:** the project bundle,
+  `bundle/index.md`. Read it before designing a change: one concept per
+  capability, with its status, its limits and links to the design records
+  and code. Then the module pages (`docs/modules/`) and the generated
+  reference (`docs/reference/modules/`); do not write code for something
+  that exists.
 
 ## Commands and checks
 
@@ -43,9 +45,10 @@ it. Keep it short and current: rewrite what is out of date.
   tests, linting and the documentation build on every pull request,
   except those a workflow opens with its own token (the release
   preparation and the weekly skills sync): their checks do not start by
-  themselves. Approve or start them (run CI-CD on the branch) and wait for
-  them to pass before merging; the ruleset requires a pull request, not
-  passing checks.
+  themselves: approve them on the pull request ("Approve and run"). The
+  ruleset on `main` requires the tests on Python 3.12, 3.13 and 3.14 and
+  the documentation build to pass before a merge; a run started by hand
+  (`workflow_dispatch`) does not count.
 - Architecture check:
   `sh .agents/skills/documentation/check-architecture.sh 20 docs/development/architecture.md`
 - Print step ids, counts, errors or focused summaries, never whole
@@ -146,8 +149,8 @@ No hardware access: agents do not touch instruments from this repository.
 
 ## Git
 
-- `main` changes only through pull requests; a GitHub ruleset enforces
-  it. Push to other branches; the maintainer merges and releases.
+- `main` changes only through pull requests with passing checks; a
+  GitHub ruleset enforces both. Push to other branches; the maintainer merges and releases.
 - **Versioning until v2.0:** incompatible step-configuration or
   pipeline-YAML changes are allowed, and are released as minor versions.
   This is the exception to the `guidelines` skill's "never change what an
@@ -160,15 +163,24 @@ No hardware access: agents do not touch instruments from this repository.
 
 ## Knowledge
 
-- Project bundle: not yet created; it will live in `bundle/` (the
-  `project-bundle` skill), and take over the capability map proposed in
-  PR 176: one concept per question a contributor asks, with its
-  implementation status in the field `x-capability-status` (on main, in
-  progress, designed, proposed), linking to the design records and code
-  rather than restating them. Keeping the list of capabilities complete is
-  this repository's duty: when a capability lands or changes status,
-  update the bundle in the same pull request. The repository is public:
-  no unpublished data, results or sample details in the bundle.
+- Project bundle: `bundle/` (the `project-bundle` skill). Here it is
+  first MoDaCor's map of its own capabilities: one concept per question a
+  contributor asks, with its implementation status in the field
+  `x-capability-status` (`on-main`, `in-progress`, `designed`,
+  `proposed`), linking to the design records and code rather than
+  restating them; the root index lists every concept with its status.
+  Keeping it complete is this repository's duty: when a capability lands,
+  changes status or gains a limit worth knowing, update its concept in the
+  same pull request; a new design record is linked from it.
+  `tests/docs/test_project_bundle.py` checks the structure, links, code
+  paths and design-record coverage. Findings about the code go into the
+  concept they concern (under "Pitfalls"), not into concepts of their own.
+  The repository is public: no unpublished data, results or sample
+  details in the bundle.
+- To write the footnote definitions and run the full OKF checks, use
+  Brian's Scattered Brain's tools from a checkout of it:
+  `uv run --locked python tools/bsb_footnotes.py <MoDaCor>/bundle`, then
+  `uv run --locked python tools/bsb_check.py <MoDaCor>/bundle --strict`.
 - In Brian's Scattered Brain: `bundle/projects/modacor.md`, and the
   correction concepts drafted from MoDaCor (the `bsb` skill).
 
