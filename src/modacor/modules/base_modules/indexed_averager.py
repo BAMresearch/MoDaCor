@@ -59,29 +59,39 @@ def _broadcast(array: np.ndarray, shape: tuple[int, ...], description: str) -> n
         raise ValueError(f"IndexedAverager: {description} cannot broadcast to value shape {shape}.") from exc
 
 
-def _check_bin_id_range(index_signal: np.ndarray, index_key: str) -> None:
-    """Reject bin IDs of ``MAX_BIN_ID`` and above, before the map is converted."""
+def _check_bin_id_range(index_signal: np.ndarray, index_key: str) -> np.ndarray | None:
+    """Reject bin IDs of ``MAX_BIN_ID`` and above, before the map is converted.
+
+    Returns the map converted to float64 when it is neither integer nor boolean and converts, so that the caller
+    converts it only once (a complex map warns once per conversion); otherwise ``None``.
+    """
     raw = np.asarray(index_signal)
+    converted = None
     if raw.size == 0 or raw.dtype.kind == "b":
-        return
+        return None
     if raw.dtype.kind in "iu":
         too_large = int(raw.max()) >= MAX_BIN_ID
     else:
         # Floating-point, object and string maps: rounding to float64 never takes a value of 2**53 or more below
-        # 2**53, so checking the converted values is exact for the limit. A map that cannot be converted raises
-        # later, as before.
+        # 2**53, so checking the converted values is exact for the limit. An infinite float stays an invalid ID, as
+        # before; in an object or string map, +inf can also come from a number too large for float64 ("1e309"),
+        # so it counts as too large there. A map that cannot be converted raises later, as before.
         try:
             converted = raw.astype(np.float64)
         except (TypeError, ValueError):
-            return
+            return None
         with np.errstate(invalid="ignore"):
-            too_large = bool(np.any(np.isfinite(converted) & (converted >= np.float64(MAX_BIN_ID))))
+            at_or_above = converted >= np.float64(MAX_BIN_ID)
+        if raw.dtype.kind not in "OSU":
+            at_or_above &= np.isfinite(converted)
+        too_large = bool(np.any(at_or_above))
     if too_large:
         raise ValueError(
             f"IndexedAverager: index {index_key!r} holds bin IDs of 2**53 (about 9e15) or more, which are not "
             "supported. A bin grid that large is almost certainly a mistake in the index map: check how the bins "
             "are numbered."
         )
+    return converted
 
 
 def _component(uncertainty: np.ndarray, shape: tuple[int, ...], selection: np.ndarray, name: str) -> np.ndarray:
@@ -296,14 +306,15 @@ class IndexedAverager(ProcessStep):
         shape = value.shape
         value_values = np.asarray(value.signal, dtype=float).ravel()
         index_signal = bundle[index_key].signal
-        _check_bin_id_range(index_signal, index_key)
+        converted_index = _check_bin_id_range(index_signal, index_key)
         if np.asarray(index_signal).dtype.kind in "iu":
             # Integer maps need no conversion through float64: every ID is below MAX_BIN_ID here.
             indices = _broadcast(index_signal, shape, f"index {index_key!r}").astype(np.int64)
             nonnegative_indices = indices >= 0
             indices[~nonnegative_indices] = -1
         else:
-            raw_indices = _broadcast(index_signal, shape, f"index {index_key!r}").astype(float)
+            source = index_signal if converted_index is None else converted_index
+            raw_indices = _broadcast(source, shape, f"index {index_key!r}").astype(float)
             finite_indices = np.isfinite(raw_indices)
             nonnegative_indices = finite_indices & (raw_indices >= 0.0)
             if np.any(nonnegative_indices & (raw_indices != np.floor(raw_indices))):

@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import warnings
+from decimal import Decimal
+
 import numpy as np
 import pytest
 from numpy.testing import assert_allclose, assert_array_equal
@@ -258,6 +261,8 @@ def test_stage0_batch_legacy_fold_uses_same_global_for_sem_and_std(caplog):
         np.array([0.0, np.nan, 1e300, 1.0]),
         np.array([0, 0, 2**53, 2**53 + 1], dtype=object),
         np.array(["0", "0", "9007199254740993", "1"]),
+        np.array(["0", "0", "1e309", "1"]),
+        np.array([0, 0, Decimal("1e309"), 1], dtype=object),
     ],
 )
 def test_bin_ids_from_2_to_the_53_raise_before_conversion(index_map):
@@ -278,6 +283,15 @@ def test_non_finite_and_infinite_float_ids_are_left_out():
     result = IndexedAverager(configuration={"axis_key": None})._reduce_bundle(_bundle(indices=index_map))
     assert_array_equal(result["bin_id"].signal, [0])
     assert_allclose(result["signal"].signal, [1.0])
+
+
+def test_complex_index_map_is_converted_once():
+    index_map = np.array([0, 0, 1, 1], dtype=complex)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        result = IndexedAverager(configuration={"axis_key": None})._reduce_bundle(_bundle(indices=index_map))
+    assert len([w for w in caught if issubclass(w.category, np.exceptions.ComplexWarning)]) == 1
+    assert_array_equal(result["bin_id"].signal, [0, 1])
 
 
 def test_integer_and_float_index_maps_give_identical_results():

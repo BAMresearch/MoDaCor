@@ -119,7 +119,10 @@ Four facts about the current code shape this design:
   and unsigned integer maps (a large unsigned ID could otherwise also lose its
   sign) and on floating-point, object and string maps. For the last three it
   checks the values after conversion to float64, which is exact for the
-  limit: rounding never takes a value of 2⁵³ or more below 2⁵³.
+  limit: rounding never takes a value of 2⁵³ or more below 2⁵³. An infinite
+  float stays an invalid ID that is left out, as before; in an object or
+  string map, +inf can also come from a number too large for float64
+  (`"1e309"`), so there it raises like any other ID above the limit.
 - No realistic bin grid comes near this limit. A larger ID points to a
   mistake in the index map, and the error message says so. Since milestone 1,
   integer index maps no longer pass through float64 in `IndexedAverager`, so
