@@ -26,6 +26,10 @@ from modacor.models.reduction import (
 from modacor.models.uncertainty import with_uncertainty_estimates
 from modacor.modules.helpers import normalize_str_list
 
+# Bin IDs of 2**53 and above are rejected: float64 cannot represent every integer above it, and an ID range that
+# large points to a mistake in the index map rather than to a real bin grid.
+MAX_BIN_ID = 2**53
+
 _DIAGNOSTIC_KEYS = (
     "bin_count",
     "positive_weight_count",
@@ -53,6 +57,24 @@ def _broadcast(array: np.ndarray, shape: tuple[int, ...], description: str) -> n
         return np.broadcast_to(np.asarray(array), shape).ravel()
     except ValueError as exc:
         raise ValueError(f"IndexedAverager: {description} cannot broadcast to value shape {shape}.") from exc
+
+
+def _check_bin_id_range(index_signal: np.ndarray, index_key: str) -> None:
+    """Reject bin IDs of ``MAX_BIN_ID`` and above, before the map is converted."""
+    raw = np.asarray(index_signal)
+    if raw.size == 0 or raw.dtype.kind not in "iuf":
+        return
+    if raw.dtype.kind == "f":
+        with np.errstate(invalid="ignore"):
+            too_large = bool(np.any(np.isfinite(raw) & (raw >= MAX_BIN_ID)))
+    else:
+        too_large = int(raw.max()) >= MAX_BIN_ID
+    if too_large:
+        raise ValueError(
+            f"IndexedAverager: index {index_key!r} holds bin IDs of 2**53 (about 9e15) or more, which are not "
+            "supported. A bin grid that large is almost certainly a mistake in the index map: check how the bins "
+            "are numbered."
+        )
 
 
 def _component(uncertainty: np.ndarray, shape: tuple[int, ...], selection: np.ndarray, name: str) -> np.ndarray:
@@ -266,14 +288,21 @@ class IndexedAverager(ProcessStep):
         axis = None if axis_key is None else bundle[axis_key]
         shape = value.shape
         value_values = np.asarray(value.signal, dtype=float).ravel()
-        raw_indices = _broadcast(bundle[index_key].signal, shape, f"index {index_key!r}").astype(float)
-
-        finite_indices = np.isfinite(raw_indices)
-        nonnegative_indices = finite_indices & (raw_indices >= 0.0)
-        if np.any(nonnegative_indices & (raw_indices != np.floor(raw_indices))):
-            raise ValueError("IndexedAverager: non-negative index values must be integers.")
-        indices = np.full(raw_indices.shape, -1, dtype=np.int64)
-        indices[finite_indices] = raw_indices[finite_indices].astype(np.int64)
+        index_signal = bundle[index_key].signal
+        _check_bin_id_range(index_signal, index_key)
+        if np.asarray(index_signal).dtype.kind in "iu":
+            # Integer maps need no conversion through float64: every ID is below MAX_BIN_ID here.
+            indices = _broadcast(index_signal, shape, f"index {index_key!r}").astype(np.int64)
+            nonnegative_indices = indices >= 0
+            indices[~nonnegative_indices] = -1
+        else:
+            raw_indices = _broadcast(index_signal, shape, f"index {index_key!r}").astype(float)
+            finite_indices = np.isfinite(raw_indices)
+            nonnegative_indices = finite_indices & (raw_indices >= 0.0)
+            if np.any(nonnegative_indices & (raw_indices != np.floor(raw_indices))):
+                raise ValueError("IndexedAverager: non-negative index values must be integers.")
+            indices = np.full(raw_indices.shape, -1, dtype=np.int64)
+            indices[finite_indices] = raw_indices[finite_indices].astype(np.int64)
 
         valid = nonnegative_indices & np.isfinite(value_values)
         axis_values = None

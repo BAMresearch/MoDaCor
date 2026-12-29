@@ -1,6 +1,6 @@
 # Batch axes in `IndexedAverager`, and periodic coordinates
 
-Status: agreed by the maintainer on 29 December 2026; not implemented
+Status: agreed by the maintainer on 29 December 2026; milestone 1 implemented, milestones 2–7 not
 
 ## Summary
 
@@ -682,7 +682,9 @@ Open questions:
 10. Guidance on chunk size against memory, given full-size uncertainty
     components.
 11. Where the allocation bound of the lookup-table kernel lies, relative to the
-    number of points.
+    number of points. Settled in milestone 1: the ID range may be at most the
+    number of points, or 65 536 for small inputs, so the two tables take at
+    most about twice the memory of the index map.
 12. A step that removes empty bins, as DAWN does after integration. For a single
     profile it can drop the NaN bins. For a stack of frames it must keep one
     grid, so it could only drop bins that are empty in every frame, or leave the

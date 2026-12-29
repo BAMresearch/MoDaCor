@@ -1,34 +1,39 @@
 ---
 type: Software
 title: "Grouping pixels into bins in IndexedAverager"
-description: "`IndexedAverager` groups pixels by bin with `np.unique`, `np.isin` and `np.searchsorted` on every call; the agreed design in PR 175 replaces this with a lookup-table kernel about twice as fast, and drops the earlier idea of caching the grouping."
+description: "`IndexedAverager` groups pixels by bin with a lookup-table kernel (np.bincount and a table indexed by bin ID), with np.unique and np.searchsorted as the fallback for large, sparse ID ranges; there is no cache of the grouping between calls."
 tags: [indexedaverager, grouping, performance, bin-ids]
 status: draft
-generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-29T14:26:03+01:00" }
+generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-29T19:30:00+01:00" }
 x-bsb-stage: correction
 x-bsb-stance: consensus
-x-capability-status: designed
+x-capability-status: on-main
 sources:
+  - id: reduction-code
+    resource: ../../src/modacor/models/reduction.py
+    title: "modacor.models.reduction: group_observations, bin_domain, dense_positions"
+  - id: averager-code
+    resource: ../../src/modacor/modules/base_modules/indexed_averager.py
+    title: "modacor.modules.base_modules.indexed_averager"
   - id: batch-axes-record
     resource: ../../docs/development/design/indexed-averager-batch-axes.md
     title: "Design record: batch axes in IndexedAverager, and periodic coordinates"
-  - id: pr175
-    resource: https://github.com/BAMresearch/MoDaCor/pull/175
-    title: "MoDaCor PR 175: design record for batch axes in IndexedAverager and periodic coordinates"
 ---
 
 # Grouping pixels into bins in IndexedAverager
 
-Today `IndexedAverager` groups its pixels by bin on every call: `np.unique` finds the populated bins, `np.isin` selects their points and `np.searchsorted` maps sparse bin IDs to dense positions. The [design record](../../docs/development/design/indexed-averager-batch-axes.md) replaces this with a kernel that counts the IDs with `np.bincount` and maps them through a lookup table, at cost O(N + R) for N points and an ID range R, with the current method as the fallback for large, sparse ID ranges.[^batch-axes-record]
+`IndexedAverager` groups its pixels by bin on every call, through `group_observations` in `models.reduction`. It counts the bin IDs with `np.bincount` and maps them to dense positions through a lookup table indexed by the ID itself, at cost O(N + R) for N points and an ID range R (the largest ID plus 1). Above an allocation bound it falls back to `np.unique` and `np.searchsorted`, which handle large, sparse IDs.[^reduction-code] This is milestone 1 of the [design record](../../docs/development/design/indexed-averager-batch-axes.md).[^batch-axes-record]
 
 ## Why it matters
 
-In a complete comparison on 4.5 million points with 500 bins, the lookup-table kernel took 60.5 ms against 103.4 ms for today's grouping, with identical results. A cache of the grouping between calls was proposed first and dropped: the kernel leaves it only about 17 ms to save, while detecting a changed index map by hashing it costs 34–40 ms.[^batch-axes-record]
+On a frame of 4.5 million pixels with 1000 bins and seven uncertainty components, one `IndexedAverager` call took 0.30 s instead of 0.53 s, with identical results apart from rounding in components of size one; the grouping alone took 61 ms instead of 175 ms. A cache of the grouping between calls was considered and dropped: the kernel leaves it little to save, and detecting a changed index map by hashing it costs more.[^batch-axes-record]
 
 ## Details
 
-- Bin IDs of 2⁵³ and above will be rejected with an error. The index map passes through float64, which cannot represent every integer above 2⁵³; there, neighbouring IDs can merge silently on main today.[^batch-axes-record]
-- A frame batch is reduced one item at a time, reusing one domain and dense map. In a benchmark of eight frames that covered the means and one uncertainty component, this was as fast as one vectorised pass over all frames, with a tenth of the temporary memory.[^batch-axes-record]
+- **Allocation bound.** The lookup table is used while R is at most the number of points, or 65 536 for small inputs (`LOOKUP_TABLE_MIN_RANGE`); its two tables then take at most about twice the memory of the index map.[^reduction-code]
+- **Explicit domain.** With a `domain` argument (sorted, unique IDs, as `bin_domain` returns), `group_observations` keeps exactly those bins, including empty ones with zero weight sums, and does not raise. Means, propagated sigmas, SEM and STD of empty bins are NaN, without warnings. `IndexedAverager` does not use this yet: it is the basis of per-frame profiles (milestone 2).[^reduction-code]
+- **Bin IDs of 2⁵³ and above** raise an error before the index map is converted, for signed, unsigned and floating-point maps. Integer maps no longer pass through float64.[^averager-code]
+- **Uncertainty components of size one**, such as a frame's transmission or flux uncertainty, are not expanded to the full image: they give σ √(Σw²) / Σw per bin, the same as broadcasting them, up to rounding. They are still treated as independent between pixels; see the shared-terms pitfall in [Geometry, binning and averaging](geometry-binning-averaging.md).[^averager-code]
 
 ## Related
 
@@ -38,4 +43,6 @@ In a complete comparison on 4.5 million points with 500 bins, the lookup-table k
 
 <!-- Footnotes from `sources`, written by tools/bsb_footnotes.py: edit `sources`, not these lines. -->
 
+[^reduction-code]: [modacor.models.reduction: group_observations, bin_domain, dense_positions](../../src/modacor/models/reduction.py).
 [^batch-axes-record]: [Design record: batch axes in IndexedAverager, and periodic coordinates](../../docs/development/design/indexed-averager-batch-axes.md).
+[^averager-code]: [modacor.modules.base_modules.indexed_averager](../../src/modacor/modules/base_modules/indexed_averager.py).
