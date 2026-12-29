@@ -35,36 +35,9 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+# Runtime features. Development tools are dependency groups (below), not extras.
 tiled = [
     "tiled[client]>=0.2.18,<0.3",
-]
-tiled-tests = [
-    "tiled[client,minimal-server]>=0.2.18,<0.3",
-    "openpyxl",
-    "obstore",
-    "strawberry-graphql[fastapi]>=0.315.3",
-    "pytest",
-]
-tests = [
-    "tox",
-    "pytest",
-    "pytest-cov",
-    "pre-commit",
-    "httpx",
-]
-lint = [
-    "check-manifest",
-    "flake8",
-    "isort",
-]
-docs = [
-    "sphinx>=6.2",
-    "myst-parser>=2.0",
-    "pydata-sphinx-theme>=0.14",
-    "linkify-it-py",
-    "sphinxext-rediraffe>=0.2.7",
-    "sphinxcontrib-mermaid",
-    "toml"
 ]
 masks = [
     "scikit-image",
@@ -80,43 +53,66 @@ server = [
     "hdf5plugin",
     "uvicorn>=0.27",
 ]
-ci = [
-    "tox",
-    "build",
-    "toml",
-    "python-semantic-release",
-    # provides the *coverage* command to combine and publish coverage data
-    # generated within tox environments
-    "pytest-cov"
-]
+# Every runtime feature; no development tools.
 all = [
-    "build",
-    "check-manifest",
-    "fastapi>=0.110",
-    "flake8",
-    "httpx",
-    "hdf5plugin",
-    "isort",
-    "linkify-it-py",
-    "myst-parser>=2.0",
-    "obstore",
-    "openpyxl",
-    "pre-commit",
-    "pydata-sphinx-theme>=0.14",
-    "plotly>=5.24",
+    "modacor[tiled,masks,attenuation,plotting,server]",
+]
+
+# Development tools (PEP 735), locked in uv.lock. `uv sync --locked` installs
+# the `dev` group; CI and tox select the groups they need.
+[dependency-groups]
+tests = [
     "pytest",
     "pytest-cov",
-    "python-semantic-release",
-    "scikit-image",
+    "httpx",
+]
+tiled-tests = [
+    {include-group = "tests"},
+    "tiled[client,minimal-server]>=0.2.18,<0.3",
+    "openpyxl",
+    "obstore",
+    "strawberry-graphql[fastapi]>=0.315.3",
+]
+lint = [
+    "check-manifest",
+    "flake8",
+    "isort",
+    "pre-commit",
+]
+docs = [
     "sphinx>=6.2",
+    "myst-parser>=2.0",
+    "pydata-sphinx-theme>=0.14",
+    "linkify-it-py",
     "sphinxext-rediraffe>=0.2.7",
     "sphinxcontrib-mermaid",
-    "strawberry-graphql[fastapi]>=0.315.3",
-    "tiled[client,minimal-server]>=0.2.18,<0.3",
     "toml",
-    "tox",
-    "uvicorn>=0.27",
-    "xraylib",
+]
+build = [
+    "build",
+]
+# provides the *coverage* command to combine and publish coverage data
+# generated within tox environments
+coverage = [
+    "coverage",
+    "toml",
+]
+# Tools for the CI jobs that drive tox, build, release and coverage reports.
+ci = [
+    {include-group = "build"},
+    {include-group = "coverage"},
+    "tox>=4.0",
+    "tox-uv>=1.40",
+    "python-semantic-release",
+]
+dev = [
+    {include-group = "tiled-tests"},
+    {include-group = "lint"},
+    {include-group = "docs"},
+    {include-group = "build"},
+    {include-group = "coverage"},
+    "tox>=4.0",
+    "tox-uv>=1.40",
 ]
 
 [[project.authors]]
@@ -176,6 +172,16 @@ exclude = ["modacor.tests*"]
 [tool.setuptools.dynamic]
 version = {attr = "modacor.__version__"}
 readme = {file = ["README.md", "CHANGELOG.md"], content-type = "text/markdown"}
+
+[tool.uv]
+# The version and readme are dynamic: rebuild the project's metadata when the
+# files they come from change, not only when pyproject.toml does.
+cache-keys = [
+    {file = "pyproject.toml"},
+    {file = "src/modacor/__init__.py"},
+    {file = "README.md"},
+    {file = "CHANGELOG.md"},
+]
 
 [tool.coverage.report]
 path = "coverage-report"  # see docs.yml github action

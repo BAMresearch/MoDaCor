@@ -50,14 +50,21 @@ To set up `modacor` for local development:
 
    Now you can make your changes locally.
 
-4. When you're done making changes run all the checks and docs builder with
+4. Create the development environment from the lock file with
+   [uv](https://docs.astral.sh/uv/):
+
+   ```bash
+   uv sync --locked --all-extras
+   ```
+
+5. When you're done making changes run all the checks and docs builder with
    [`tox`](https://tox.wiki/en/latest/installation.html) in one command:
 
    ```bash
-   tox
+   uv run --locked tox
    ```
 
-5. Commit your changes and push your branch to GitHub:
+6. Commit your changes and push your branch to GitHub:
 
    ```bash
    git add .
@@ -65,7 +72,7 @@ To set up `modacor` for local development:
    git push origin name-of-your-bugfix-or-feature
    ```
 
-6. Submit a pull request through the GitHub website.
+7. Submit a pull request through the GitHub website.
 
 ### Pull request guidelines
 
@@ -73,7 +80,7 @@ If you need some code review or feedback while you're developing the code just m
 
 For merging, you should:
 
-1. Include passing tests (run `tox`).
+1. Include passing tests (run `uv run --locked tox`).
 2. Update documentation when there's new API, functionality, etc.
 3. Use a semantic commit prefix such as `fix:`, `enh:`, `feat:`, or `docs:`
    when the change should appear in release notes.
@@ -101,11 +108,11 @@ for details.
 To run a subset of tests:
 
 ```bash
-tox -e envname -- pytest -k test_myfeature
+uv run --locked tox -e envname -- pytest -k test_myfeature
 ```
 
 To run all the test environments in *parallel*:
 
 ```bash
-tox -p auto
+uv run --locked tox -p auto
 ```

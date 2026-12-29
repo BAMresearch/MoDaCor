@@ -1,35 +1,39 @@
 # Testing and release
 
-Create the development environment with `uv`:
+Create the development environment from the lock file with `uv`:
 
 ```bash
-uv venv --python 3.12 .venv-dev
-source .venv-dev/bin/activate
-uv pip install -e ".[tests,lint,docs,server]"
+uv sync --locked --all-extras
 ```
 
 Prefer focused tests for changed behavior:
 
 ```bash
-.venv-dev/bin/python -m pytest -q tests/path/to/test_file.py
+uv run --locked pytest -q tests/path/to/test_file.py
 ```
 
-Run broader environments when a shared contract changes:
+Run broader environments when a shared contract changes. Each tox environment
+also installs from `uv.lock` (tox-uv's lock runner):
 
 ```bash
-tox -e lint
-tox -e py312
-tox -e docs
-tox -e linkcheck
+uv run --locked tox -e lint
+uv run --locked tox -e py312
+uv run --locked tox -e docs
+uv run --locked tox -e linkcheck
 ```
+
+Change dependencies in `pyproject.toml`, then run `uv lock` (or
+`uv lock --upgrade-package NAME` for a targeted upgrade), and commit
+`pyproject.toml` and `uv.lock` together. CI fails when the lock file is out of
+date (`uv lock --check`).
 
 Documentation changes must pass the README QuickStart test, generated-module
 freshness check, Sphinx warnings-as-errors build, and relevant link checks.
 
 Version and changelog updates are produced by the release-preparation workflow
 after changes reach `main`. Local version inspection must use
-`semantic-release version --print`; do not create release tags from a feature
-branch.
+`uv run --locked --group ci semantic-release version --print`; do not create
+release tags from a feature branch.
 
 Merging the release-preparation pull request sets the new version, and the
 release job on that merge commit tags it and starts publishing. If that job

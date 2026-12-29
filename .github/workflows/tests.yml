@@ -14,7 +14,6 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python_arch: ['x64']
         python:
           - [3, 12]
           - [3, 13]
@@ -33,13 +32,13 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Setting up Python ${{ env.PYTHON }}
-        uses: actions/setup-python@v6
+      - name: Setting up uv and Python ${{ env.PYTHON }}
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           python-version: '${{ env.PYTHON }}'
-          architecture: '${{ matrix.python_arch }}'
-          cache: pip
-          cache-dependency-path: |
+          enable-cache: true
+          cache-dependency-glob: |
+            uv.lock
             pyproject.toml
 
       - name: Install required system packages
@@ -58,34 +57,32 @@ jobs:
 
       - name: Install dependencies
         shell: sh
-        run: |
-          [ -d "/c/miniconda" ] && /c/miniconda/condabin/activate.bat
-          python -m pip install --upgrade pip
-          python -m pip install --progress-bar=off .[ci]
+        run: uv sync --locked --only-group ci
 
       - name: Show installed package details
         shell: sh
         run: |
-          [ -d "/c/miniconda" ] && /c/miniconda/condabin/activate.bat
-          virtualenv --version
-          pip --version
-          tox --version
-          pip list --format=freeze
+          uv --version
+          uv run --no-sync tox --version
+          uv pip list --format=freeze
 
       - name: Check
         if: env.TOX_ENV == 'py312'
         shell: sh
-        run: tox -e lint,manifest -v
+        run: |
+          uv lock --check
+          uv run --no-sync tox -e lint,manifest -v
 
       - name: Run Tiled integration tests
         shell: sh
-        run: tox -e tiled -v
+        env:
+          TOXPYTHON: python${{ env.PYTHON }}
+        run: uv run --no-sync tox -e tiled -v
 
       - name: Run tests
         shell: sh
         run: |
-          [ -d "/c/miniconda" ] && /c/miniconda/condabin/activate.bat
-          tox -e ${{ env.TOX_ENV }} -v
+          uv run --no-sync tox -e ${{ env.TOX_ENV }} -v
 
       - name: Export coverage data
         shell: sh

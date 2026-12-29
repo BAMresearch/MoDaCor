@@ -5,10 +5,10 @@ Use this checklist before opening or merging a MoDaCor change.
 ## Environment
 
 - Work against Python 3.12 or newer.
-- Install the local development extras you need:
+- Create the development environment from the lock file:
 
 ```bash
-uv pip install -e ".[tests,lint,docs]"
+uv sync --locked --all-extras
 ```
 
 ## Code and tests
@@ -17,14 +17,14 @@ uv pip install -e ".[tests,lint,docs]"
 - Run the full suite before merging:
 
 ```bash
-python -m pytest -q
+uv run --locked pytest -q
 ```
 
 - Run linting for touched files:
 
 ```bash
-python -m flake8 src/modacor tests
-python -m isort --check-only --diff --filter-files src/modacor tests
+uv run --locked flake8 src/modacor tests
+uv run --locked isort --check-only --diff --filter-files src/modacor tests
 ```
 
 ## Documentation
@@ -37,14 +37,14 @@ python -m isort --check-only --diff --filter-files src/modacor tests
   pages:
 
 ```bash
-python scripts/generate_module_doc.py --all --output-dir docs/reference/modules --index docs/reference/modules/index.md
-python scripts/generate_module_doc.py --all --output-dir docs/reference/modules --index docs/reference/modules/index.md --check
+uv run --locked python scripts/generate_module_doc.py --all --output-dir docs/reference/modules --index docs/reference/modules/index.md
+uv run --locked python scripts/generate_module_doc.py --all --output-dir docs/reference/modules --index docs/reference/modules/index.md --check
 ```
 
 - Rebuild the docs and confirm there are no warnings:
 
 ```bash
-python -m sphinx -E -W --keep-going -b html docs dist/docs
+uv run --locked sphinx-build -E -W --keep-going -b html docs dist/docs
 ```
 
 ## Review points

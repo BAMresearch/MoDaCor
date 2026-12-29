@@ -23,10 +23,15 @@ On Windows PowerShell, activate the environment with:
 From the repository root:
 
 ```bash
-uv venv --python 3.12 .venv-dev
-source .venv-dev/bin/activate
-uv pip install -e ".[tests,lint,docs]"
+uv sync --locked --all-extras
 ```
+
+This creates `.venv` with MoDaCor in editable mode, every runtime extra, and
+the `dev` dependency group (tests, linting, documentation and tox), at the
+versions pinned in `uv.lock`. Run tools through uv, for example
+`uv run --locked pytest -q`. The development tools are
+[dependency groups](https://docs.astral.sh/uv/concepts/projects/dependencies/#dependency-groups)
+in `pyproject.toml`, not extras of the published package.
 
 ## Optional capabilities
 
@@ -38,6 +43,7 @@ uv pip install "modacor[tiled]"        # Tiled source and sink
 uv pip install "modacor[plotting]"     # Plotly live-output sinks
 uv pip install "modacor[attenuation]"  # attenuation-coefficient models
 uv pip install "modacor[masks]"        # morphology helpers
+uv pip install "modacor[all]"          # every runtime feature above
 ```
 
 Extras may be combined, for example `modacor[server,plotting]`.

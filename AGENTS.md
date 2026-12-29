@@ -4,8 +4,9 @@ These repository-wide instructions apply to human contributors and automated
 coding agents. More specific instructions in a nested `AGENTS.md` take
 precedence for files below that location.
 
-- Prefer `.venv-dev/bin/python` for local checks when it exists.
-- If `.venv-dev` exists, do not first try `.venv`.
+- Set up with `uv sync --locked --all-extras`, and run local checks through
+  uv (`uv run --locked pytest -q tests/...`). Change dependencies in
+  `pyproject.toml`, run `uv lock`, and commit both files together.
 - Keep commentary updates brief unless a longer explanation is needed for a design choice or blocker.
 - Avoid verbose command output. Do not print full pipeline objects; print step ids, counts, errors, or focused summaries.
 - Prefer focused tests for the touched behavior. Run broader suites only when the change affects shared behavior or the focused checks are inconclusive.

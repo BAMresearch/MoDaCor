@@ -49,9 +49,10 @@ so URI schemes survive runtime and CLI registration.
 ## Packaging and tests
 
 The `tiled` extra installs the client needed for ordinary source and sink use.
-The `tiled-tests` extra adds the minimal server and its runtime dependencies.
-The `all` extra contains both sets of dependencies, so `pip install '.[all]'`
-installs every supported optional feature.
+The `tiled-tests` dependency group adds the minimal server and its runtime
+dependencies for development; it is part of the `dev` group that
+`uv sync --locked` installs. The `all` extra installs every runtime feature,
+including the Tiled client, but not the test server.
 
 Unit tests use small protocol-compatible objects to cover connection parsing,
 path handling, caching, metadata, slicing fallback, writes, and overwrite

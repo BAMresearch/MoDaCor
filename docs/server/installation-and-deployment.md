@@ -13,7 +13,7 @@ uv pip install "modacor[server]"
 For a source checkout:
 
 ```bash
-uv pip install -e ".[server]"
+uv sync --locked --extra server
 ```
 
 Some pipelines need additional optional extras. Install them alongside
@@ -24,10 +24,11 @@ Some pipelines need additional optional extras. Install them alongside
   attenuation coefficients.
 - `masks` for mask morphology helpers.
 
-For example:
+For example, from a source checkout (`uv sync` removes extras that are not
+named; `--all-extras` installs every one):
 
 ```bash
-uv pip install -e ".[server,plotting,attenuation,masks]"
+uv sync --locked --extra server --extra plotting --extra attenuation --extra masks
 ```
 
 ## Start a local service
