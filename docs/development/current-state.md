@@ -2,7 +2,9 @@
 
 What works, what is broken or incomplete, and what comes next. Rewrite this
 page when it is out of date; history goes in the changelog and the git log.
-Design records are listed in the [design index](design/index.md).
+Design records are listed in the [design index](design/index.md). For what
+MoDaCor can do, capability by capability, with status and limits, see the
+[project bundle](https://github.com/BAMresearch/MoDaCor/blob/main/bundle/index.md).
 
 ## Works
 
@@ -20,10 +22,11 @@ Design records are listed in the [design index](design/index.md).
 
 ## Broken or incomplete
 
-- Stage 1 of the uncertainty redesign (correlated terms) is designed, not
-  built. `PolarizationCorrection` propagates no uncertainty from `TwoTheta` or
-  `Psi`, and `DetectorEfficiencyCorrection` none from `CosAlpha`, by design
-  until then.
+- Stage 1 of the uncertainty redesign (first-order bounds for uncertainty
+  terms shared between values, conditional on a declared model) is designed,
+  not built; until then every named term propagates as independent.
+  `PolarizationCorrection` propagates no uncertainty from `TwoTheta` or `Psi`,
+  and `DetectorEfficiencyCorrection` none from `CosAlpha`, by design.
 - Uncertainties from scalar sources, such as transmission or flux, are
   broadcast to full detector-sized arrays by per-pixel arithmetic, which costs
   memory and time.
@@ -36,13 +39,11 @@ Design records are listed in the [design index](design/index.md).
 
 ## Next steps
 
-1. Build the project bundle in `bundle/`, taking over the capability map
-   proposed in [PR 176](https://github.com/BAMresearch/MoDaCor/pull/176).
-2. Decide the open questions of
+1. Decide the open questions of
    [PR 175](https://github.com/BAMresearch/MoDaCor/pull/175) (batch axes in
    `IndexedAverager`, periodic coordinates, frame batches, a grouping cache),
    then implement its milestones.
-3. Prepare the work plan for Stage 1 of the uncertainty redesign.
+2. Prepare the work plan for Stage 1 of the uncertainty redesign.
 
 ## Open questions
 

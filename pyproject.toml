@@ -208,10 +208,11 @@ upload_to_vcs_release = false
 match = "main"
 
 [tool.check-manifest]
-# The shared agent skills are development tooling, not part of the sdist.
+# The agent skills and the project bundle are development material, not part of the sdist.
 ignore = [
     ".agents/**",
     ".claude/**",
+    "bundle/**",
 ]
 
 [tool.black]
