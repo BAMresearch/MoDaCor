@@ -1,5 +1,37 @@
 # CHANGELOG
 
+## v1.18.1 (2026-12-29)
+
+### Bug fixes
+
+* fix: count overflowing text bin IDs as above the limit and convert the index map once ([`8e8ac56`](https://github.com/BAMresearch/MoDaCor/commit/8e8ac5608c4633b8dfb6ace2619a745926f86228))
+
+* fix: keep the grouping kernel's dtype handling and the shared-sigma shortcut exact ([`0124d37`](https://github.com/BAMresearch/MoDaCor/commit/0124d37adb3d346afe56e62702b4be0eb67c4652))
+
+* fix: reject bin IDs of 2**53 and above in IndexedAverager ([`47d940f`](https://github.com/BAMresearch/MoDaCor/commit/47d940f5476852de6086704abeb8c902a2aeecf5))
+
+### Build system
+
+* build: lock dependencies with uv; development tools become dependency groups ([`902e64a`](https://github.com/BAMresearch/MoDaCor/commit/902e64a11e8f28159b9be66425a19f7d736c8116))
+
+### Documentation
+
+* docs: state exactly how independent averaging misstates a shared uncertainty term ([`7358710`](https://github.com/BAMresearch/MoDaCor/commit/73587109b4aef46bc183a9984413272fbc92628e))
+
+* docs: revise the batch-axes design as agreed, and link it from the bundle ([`9e6854f`](https://github.com/BAMresearch/MoDaCor/commit/9e6854fddfb73da038733153837d9122f5df58f0))
+
+* docs: add frame batches and a grouping cache to the batch-axes design ([`37891bd`](https://github.com/BAMresearch/MoDaCor/commit/37891bd076bead25a2aa2d1d28e9b404c4211215))
+
+* docs: design record for batch axes in IndexedAverager and periodic coordinates ([`2aac133`](https://github.com/BAMresearch/MoDaCor/commit/2aac1335c8a7db5362c930590a40223ac48773a2))
+
+* docs: project bundle of MoDaCor's capabilities, with status and limits ([`f094ab6`](https://github.com/BAMresearch/MoDaCor/commit/f094ab6ba379a6503b10a416f646550bc0081830))
+
+* docs: take the shared agent skills; project skill, current state and a Mermaid architecture ([`e97c037`](https://github.com/BAMresearch/MoDaCor/commit/e97c037191acb2a952954bd43bc4736f6fa581cc))
+
+### Performance improvements
+
+* perf: group pixels in IndexedAverager with a lookup-table kernel ([`a52c8e6`](https://github.com/BAMresearch/MoDaCor/commit/a52c8e6aadababac357d19381f99a41ced6a4a32))
+
 ## v1.18.0 (2026-12-27)
 
 ### Bug fixes
