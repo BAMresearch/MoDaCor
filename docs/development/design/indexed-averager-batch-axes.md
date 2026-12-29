@@ -1,27 +1,31 @@
 # Batch axes in `IndexedAverager`, and periodic coordinates
 
-Status: proposed; awaiting maintainer agreement before implementation
+Status: agreed by the maintainer on 29 December 2026; not implemented
 
 ## Summary
 
 `IndexedAverager` reduces every point of its input, frame axes included, into
 one profile. Frame-quality checks and SEC-SAXS need one profile per frame. This
-record proposes:
+record sets out:
 
 1. an optional `preserve_batch_axes` argument on the generic `IndexedAverager`,
    which reduces each batch item (frame) separately onto one shared bin grid;
-2. support in `models.reduction` for reducing onto a declared bin domain, so
-   that bins with no contributions are kept;
-3. two chunk-planning changes, so that per-frame outputs survive chunked
+2. a faster grouping kernel in `models.reduction`, which uses a lookup table,
+   and support for reducing onto a declared bin domain, so that bins with no
+   contributions are kept;
+3. three chunk-planning changes, so that per-frame outputs survive chunked
    operation;
 4. a small `WrapPeriodicCoordinate` step, so that a sector across the ±π seam
    of an azimuthal angle can be binned and averaged as one bin;
 5. frame batches: chunked operation with more than one frame per chunk, and
-   the two step changes that a stack of frames needs;
-6. a cache of the averager's pixel grouping, which depends only on the index
-   map and is now rebuilt on every call.
+   the two step changes that a stack of frames needs.
 
-With the default `preserve_batch_axes: false`, behaviour is unchanged.
+With the default `preserve_batch_axes: false`, behaviour is unchanged, except
+that bin IDs of 2⁵³ and above are rejected (see [bin IDs](#the-range-of-bin-ids)).
+
+An earlier version of this record proposed caching the pixel grouping between
+calls. A faster kernel makes the cache cost more than it saves; see
+[the grouping kernel](#the-grouping-kernel).
 
 ## Background
 
@@ -36,7 +40,7 @@ and there is no `averaging_direction` argument
 ([interface migrations](../../processing/interface-migrations.md)). The private
 method that the B21 wrapper called no longer exists.
 
-Three facts about the current code shape this design:
+Four facts about the current code shape this design:
 
 - `IndexedAverager._prepare_inputs` flattens the value and every input
   broadcast to its shape. A `(frames, slow, fast)` stack becomes one profile.
@@ -48,6 +52,9 @@ Three facts about the current code shape this design:
   dimension is lost, and `_resolve_output_layout` in
   `src/modacor/io/chunk_planning.py` rejects the output because "the
   provisional workflow requires preserved batch dimensions".
+- `_prepare_inputs` converts the index map to float64 before casting it to
+  int64. Two integer IDs above 2⁵³ can then become one: a probe with IDs 2⁵³
+  and 2⁵³ + 1 averaged the values `[1, 3]` into one bin with mean 2.
 
 ## Decisions
 
@@ -56,6 +63,11 @@ Three facts about the current code shape this design:
 - Add `preserve_batch_axes` (bool, default `False`) to
   `IndexedAverager.documentation.arguments`. The name follows the batch
   terminology of [chunked operation](chunked-operation.md).
+- **Both modes stay.** Pooling every frame's observations into one mean and
+  averaging each frame separately are different reductions when masks or
+  weights differ between frames. The default stays `False` as a deliberate
+  choice: pooling is the established behaviour. The documentation will state
+  the difference.
 - **Batch axes** are the value's leading `signal.ndim - rank_of_data` axes. The
   trailing `rank_of_data` axes are the axes being reduced.
 - **Rank rules.** A value with `rank_of_data` 0 is rejected when the option is
@@ -66,43 +78,129 @@ Three facts about the current code shape this design:
 
 ### The bin domain
 
-- **Source of the domain.** It is the sorted set of non-negative integer IDs in
-  the index map, after broadcasting and before any signal, mask or weight
-  filtering. The domain is therefore fixed by the index map, not by which bins
-  happen to receive data.
-- **Dense positions.** Sparse IDs are mapped to dense positions with
-  `searchsorted` on the domain. Each point's group is then
-  `batch_item * n_bins + dense_position`, so the existing kernels reduce all
-  frames in one vectorised pass, without a Python loop.
+- **Source of the domain.** In batch mode, the domain is every non-negative
+  integer ID in the index map, sorted, before any signal, mask or weight
+  filtering. It includes IDs whose observations are all excluded later, and it
+  does not invent IDs that the map does not contain. Sparse IDs (for example
+  0, 3 and 7) therefore give three bins. Bin edges are not read: the averager's
+  dependency contract does not include them, and `IndexByCoordinate` writes
+  them for diagnostics only.
+- **Pooled mode keeps today's domain:** only the IDs that receive at least one
+  valid observation with a positive weight.
 - **The index map must not vary along the batch axes.** In this first version,
   an index map whose extent along any batch axis is larger than 1 is rejected.
-  A map that changes from frame to frame would need a declared global domain;
-  that is left for later.
-- **Stability across chunks.** A static index map gives the same domain in
-  every chunk. `IndexByCoordinate` infers `bin_min` and `bin_max` when they are
-  not configured. For a static coordinate such as Q from detector geometry, the
-  result is the same in every chunk. For a frame-dependent coordinate it is
-  not. The documentation will say to configure the limits or edges explicitly
-  in chunked workflows. A shared bin ID means the same bin, not the same
-  measured coordinate: the averaged axis can still differ per frame.
+- **The index map must stay the same across a chunked measurement.** A chunk
+  of one frame can hide a map that changes between frames, because that chunk's
+  map has no batch extent larger than 1. Explicit bin edges alone do not make a
+  frame-dependent map acceptable either: the same edges can still give
+  different sets of IDs. Supporting index maps that vary per frame would need a
+  separately declared global domain and more validation; that is open
+  question 7. `IndexByCoordinate` infers `bin_min` and `bin_max` when they are
+  not configured. For a static coordinate such as Q from detector geometry,
+  this gives the same map in every chunk. The documentation will say to
+  configure the limits or edges explicitly in chunked workflows. A shared bin
+  ID means the same bin, not the same measured coordinate: the averaged axis
+  can still differ per frame.
+- **An index map with no domain IDs raises,** in both modes. With no
+  non-negative ID there is no output grid to fill, so the case is unsupported.
+  It can come from a configuration or geometry error, or from valid edges that
+  no coordinate falls between; either way the run stops with a message that
+  names the index key. A fully masked frame is different: its grid is known
+  from the index map.
+
+### The range of bin IDs
+
+- Bin IDs of 2⁵³ (about 9 × 10¹⁵) and above are rejected with a clear error,
+  in both modes. Float64 cannot represent every integer above 2⁵³, so the
+  limit is set conservatively at 2⁵³; below it, the existing conversion through
+  float64 is exact.
+- The check runs in `IndexedAverager._prepare_inputs`, on the index map as it
+  was given and before the conversion through float64 and int64: on signed
+  and unsigned integer maps (a large unsigned ID could otherwise also lose its
+  sign) and on floating-point maps.
+- No realistic bin grid comes near this limit. A larger ID points to a
+  mistake in the index map, and the error message says so. Keeping integer
+  index arrays as integers throughout would lift the limit; that is not worth
+  doing now.
+
+### The grouping kernel
+
+**Measurements.** On 4.5 million points, the current grouping takes 118 ms
+with 500 bins and 143 ms with 2000 bins. It finds the populated bins with
+`np.unique`, selects their points with `np.isin` and maps sparse IDs to dense
+positions with `np.searchsorted`. A partial kernel that counts the IDs with
+`np.bincount` and maps them to dense positions through a lookup table gave
+identical bin IDs, selections, dense positions and weight sums in 52–57 ms.
+A complete version, which also selects the values and accumulates the squared
+weights, took 60.5 ms against 103.4 ms for the current code, in a separate run
+with 500 bins. It matched the current grouping in 250
+small randomised cases, including zero weights and the error for an empty
+input.
+
+**Decision.**
+
+- `models.reduction` builds the dense map with a lookup table when the
+  allocation is bounded, at cost O(N + R) for N points, where R is the largest
+  non-negative ID plus 1: `np.bincount` and the lookup table are indexed by the
+  ID itself, so IDs 10⁹ and 10⁹ + 1 need more than 10⁹ entries. R is checked
+  against the bound before either array is allocated; above it, `np.unique`
+  with `np.searchsorted` handles sparse, large IDs (open question 11).
+- On the lookup-table path, the populated bins of pooled mode come from one
+  `np.bincount` over the contributing points; on the fallback, from
+  `np.unique`, as today. In batch mode the domain comes from the unfiltered
+  index map, as above.
+- **No cache between calls.** With the faster kernel, a cache could save only
+  the domain (about 11 ms) and the gather of dense positions (about 6 ms).
+  Knowing when the cache is stale would cost more: a BLAKE2b hash of the
+  36 MB SAXS index map takes 34–40 ms. Object identity is not a safe key,
+  because it does not survive a copied `ProcessingData`, and Python can reuse
+  an identity after an object is freed. The server also builds a new
+  `Pipeline` for every process request, so a cache in the step would not
+  survive between requests. A cache can come back if an end-to-end benchmark
+  shows a gain.
+
+### Reducing a batch
+
+- **One item at a time.** The averager reduces the batch items in a loop,
+  through the same array kernel as pooled mode. It computes the domain and the
+  dense map once per call, from the static index map, and reuses them for
+  every item. Validity, the selected observations and the weight sums depend
+  on the frame, and are computed per item.
+- **Broadcast per item.** Each item is broadcast and selected before it is
+  flattened, so that temporaries stay the size of one item. Today's
+  broadcast-and-flatten of the whole input would allocate full-stack copies of
+  static arrays first.
+- **Measurements.** For 8 frames of 4.5 million pixels and 1000 bins, one
+  vectorised pass over all frames (grouping by `item * n_bins + bin`) took
+  317 ms and 1419 MB of temporaries. A loop over the frames, with one static
+  grouping, took 309 ms and 141 MB, with identical means and sigmas. The
+  benchmark covered means and one sigma component, not counts, axes or SEM and
+  STD; the acceptance checks cover those.
 
 ### Empty bins and fully masked frames
 
 - **Definition.** A frame–bin is empty when its `sum_weights` is 0. That
   includes a bin with only zero-weight observations.
-- **In output arrays, for an empty frame–bin:**
-  - means of the value and axis, and all uncertainties: NaN;
+- **In output arrays, for an empty frame–bin in batch mode:**
+  - means of the value and axis, and all uncertainties: NaN, as DAWN does for
+    empty bins;
   - `sum_weights`, `positive_weight_count` and `effective_sample_size`: 0.
     An effective sample size of 0 lets a gate such as "more than one effective
     observation" work without special NaN handling;
-  - `bin_count`: the actual number of valid observations, which is 0 unless
-    the bin holds only zero-weight observations;
-  - output `weights`: 0, and 1 for every other frame–bin. A later weighted step
-    then ignores the bin.
+  - `bin_count`: the number of valid observations, which is 0 unless the bin
+    holds only zero-weight observations;
+  - output `weights`: 0, and 1 for every other frame–bin.
+- **Using the zero weights later.** A zero weight does not by itself keep a NaN
+  out of a later result. A weighted step must also omit non-finite values: in
+  the regular weighted reducer, the values `[NaN, 2]` with weights `[0, 1]` give
+  NaN with `nan_policy: propagate` and 2 with `omit`.
+- **Removing empty bins.** In DAWN, a step after the integration removes the
+  bins whose value is NaN. MoDaCor has no such step yet; open question 12
+  asks for one.
 - **No error for empty frames.** A fully masked frame, or a fully masked chunk,
   gives all-NaN profiles with zero counts. A bad frame or chunk then does not
-  abort a long run.
-- **Default mode unchanged.** With the option off, the current behaviour stays:
+  abort a long run. Configuration errors and invalid inputs still raise.
+- **Pooled mode unchanged.** With the option off, the current behaviour stays:
   only populated bins are emitted, and an input with nothing to reduce raises.
 - **Counts keep their meanings.** `bin_count` counts valid observations,
   including those with zero weight. `positive_weight_count` counts only those
@@ -118,7 +216,8 @@ Three facts about the current code shape this design:
 | `bin_count`, `positive_weight_count`, `sum_weights`, `effective_sample_size` | `(*batch_shape, n_bins)` | per frame and bin |
 
 Uncertainties, statistics, diagnostics and output weights all take the same
-`(*batch_shape, n_bins)` shape.
+`(*batch_shape, n_bins)` shape. Output weights are always a full-shaped array
+in batch mode, even when all of them are 1.
 
 ### Uncertainties and statistics
 
@@ -137,11 +236,43 @@ Within each frame, the existing scientific contract applies unchanged:
 STD describes spread, not the uncertainty of the mean. Its separate
 representation (Stage 1 of the uncertainty work) stays future work.
 
+**Known limitation: shared uncertainty terms.** `grouped_uncertainties` treats
+every named uncertainty term as independent between the points of a bin. A
+term that is shared by all points, such as the uncertainty of a transmission
+or flux that divides the whole image, can then come out too small. For equal
+weights and equal, same-sign sensitivities, it is too small by the square root
+of the number of points in the bin; with unequal intensities or weights the
+factor is smaller, and signed sensitivities can cancel. In a probe on main, an
+image of 1000 equally weighted pixels at 100 counts, divided by a
+dimensionless transmission of 0.5 ± 0.005 and averaged into one bin, gave a
+transmission term of 0.063 counts instead of 2.0 counts. Both modes inherit
+this.
+
+The fix is Stage 1 of the uncertainty work. The
+[specification](uncertainty-propagation-spec.md) on main describes it as
+first-order bounds: linear accumulation for declared shared terms (§6.4,
+where `IndexedAverager` is listed as a reduction), beside a quadrature
+accumulation, under eligibility and status rules. A draft revision on the
+`uncertainty-stage1-plan` branch, awaiting approval, redefines Stage 1 around
+shared scalar sources, each carrying a signed response through corrections,
+reductions and fits; there, reductions contract those responses linearly,
+beside the statistical kernels. Neither is general covariance propagation.
+The kernel here keeps its weighted sums in a form that either version can
+extend with a linear contraction per shared term, and it adds no mechanism of
+its own for declaring correlated terms.
+
+Applying such scalars after the averager is not a general workaround. It keeps
+the means only when the selection is unchanged and the weights before and
+after differ by one common positive factor within each bin; weighting by the
+moved term breaks that. Moving background subtraction from the image to the
+profiles changes the scatter-derived SEM and STD, even where the means agree.
+
 ### Changes to `models.reduction`
 
-- Add an explicit-domain mode to the grouping, with a domain argument and a
-  batch-item index per point. In that mode, empty groups are kept and no error
-  is raised. The current signature and defaults keep today's behaviour.
+- Add the lookup-table kernel above, with its fallback for large, sparse ID
+  ranges, and an explicit-domain mode, with a domain argument. In that mode,
+  empty groups are kept and no error is raised. The current signature and
+  defaults keep today's behaviour.
 - Make `grouped_mean`, `grouped_uncertainties` and
   `grouped_scatter_statistics` return NaN, without division warnings, where
   `sum_weights` is 0.
@@ -157,10 +288,18 @@ representation (Stage 1 of the uncertainty work) stays future work.
    `(1, n_bins)` then fails with "Static pilot axis 'Q' has shape (1, 5);
    expected (5,)". When an axis has the full shape of the output signal, it
    will be placed with the `direct` binding before the static check applies.
-2. **`bin_id` is not a chunked output in this version.** It has no batch
+2. **Weights of size one that have the output's full shape are placed per
+   frame.** The planner now classifies weights by their number of elements. For
+   one frame and one bin, weights of shape `(1, 1)` and value 0 get a scalar,
+   static layout, and the sink rejects the pilot: "shape (1, 1); expected ()".
+   A populated pilot, whose weights are all 1, declares no weights layout, and
+   a later empty chunk then fails the sink's schema validation. Both failures
+   were reproduced in memory. Full-shaped weight arrays will get dynamic
+   placement even when they have one element.
+3. **`bin_id` is not a chunked output in this version.** It has no batch
    dimensions, and the provisional workflow requires preserved batch
    dimensions. The domain can be recovered from the index map. Persisting
-   static outputs is an open question below.
+   static outputs is open question 6.
 
 The axis component of an output layout stores only the axis signal. A workflow
 that needs the axis uncertainties declares the axis bundle entry, for example
@@ -227,13 +366,16 @@ frame-dependent scalars need a declared shape:
    `BaseData.indexed(order)` indexes the leading axis. Weights, uncertainties
    and attached axes follow the same rules.
 3. **Frame-dependent scalars** (flux, count time, transmission, and their
-   uncertainties) are shaped `(N, 1, 1)`, so that they broadcast against
-   `(N, slow, fast)`. An `(N,)` array does not broadcast in general, and when
-   `N` equals the fast-axis length it silently aligns with detector columns:
-   `Divide` passes its source straight to `BaseData` arithmetic. The chunked
-   source binding delivers `(N, 1, 1)`; the operando example already stores
-   these values as `(1, 1, 1)` per frame. Static `(slow, fast)` maps broadcast
-   as they are.
+   uncertainties) must be shaped `(*batch_shape, 1, 1)` before detector
+   arithmetic, or `(*batch_shape, 1)` after the profiles are reduced. An `(N,)`
+   array does not broadcast in general, and when `N` equals the fast-axis
+   length it silently aligns with detector columns: `Divide` passes its source
+   straight to `BaseData` arithmetic. Chunk source bindings select the
+   matching entries but keep their stored dimensionality: three entries of a
+   `(10,)` series come out as `(3,)`. The pipeline must therefore store the
+   scalars in that shape or reshape them explicitly. The operando example
+   already stores these values as `(1, 1, 1)` per frame. Static `(slow, fast)`
+   maps broadcast as they are.
 
 ### Copies between runs, and steps that write in place
 
@@ -254,8 +396,8 @@ frame-dependent scalars need a declared shape:
 - **Rule.** A key that a later step writes in place is attached as a copy. Maps
   that are only read (Q, Psi, Omega, `bin_index`) stay attached by reference.
   Steps that change a mask or a map should write a new `BaseData` rather than
-  change the one they were given (as proposed for `BitwiseOrMasks` above).
-  Whether MoDaCor should enforce the rule is open question 8.
+  change the one they were given (as set out for `BitwiseOrMasks` above).
+  Whether MoDaCor should enforce the rule is open question 9.
 
 ### Memory
 
@@ -273,67 +415,6 @@ run. Chunk sizes are chosen against the worker's memory with all of these. The
 Stage 1 uncertainty plan treats such scalars as shared sources; chunked
 processing with Stage 1 switched on is outside that plan's scope.
 
-## Caching the pixel grouping
-
-### What is rebuilt on every call
-
-`group_observations` finds the populated bins with `np.unique` over the
-points that are valid and have a positive weight, selects every valid point in
-those bins with `np.isin`, and maps sparse IDs to dense positions with
-`np.searchsorted`. The mapping from IDs to positions depends only on the index
-map; which bins are populated depends on validity and weights, and so on the
-call. In the example, the grouping takes 0.22 s of the averager's 0.72 s
-per frame, of which `searchsorted` alone takes 0.13 s.
-
-### Decision: cache the domain and the dense map in the step's prepared data
-
-- **What is cached.** Only what the index map determines, for each
-  processing key: the bin domain (the sorted non-negative IDs of the index map,
-  as defined above) and the dense position of every entry of the index map,
-  with −1 outside the domain, kept in the index map's own shape. For SAXS that
-  is one int64 map of 36 MB.
-- **What remains per call.** Broadcasting the dense map to the value's shape
-  (a view), the valid selection (`dense >= 0` with the mask, finite values and
-  weights), the populated subset, and the `bincount` sums. Because the dense
-  map is cached unbroadcast, chunks of different sizes, including a short last
-  chunk, reuse it. In batch mode the group of a point is
-  `batch_item * n_bins + dense`, as above.
-- **Default mode.** The populated bins are those with a positive contributing
-  count, from one `bincount` over the dense positions; the selection then keeps
-  every valid point in those bins. This reproduces today's output exactly,
-  including the error when nothing remains.
-- **Where it lives.** `ProcessStep` already provides `prepare_execution()` and
-  `_prepared_data` for "one-time setup or cached derived state"
-  ([module author guide](../module-author-guide.md)). The cache is kept in
-  `_prepared_data`. Existing behaviour: `reset()` clears `_prepared_data`; a
-  configuration update through `modify_config_by_dict()` only marks the step
-  as unprepared, so `prepare_execution()` runs again but `_prepared_data` is
-  kept. Proposed: the averager's `prepare_execution()` clears its cache
-  itself, so that every preparation cycle starts empty. Changing the
-  configuration dictionary directly bypasses both and is not supported. The
-  array logic goes in `models.reduction`; the step only holds the result.
-- **Validity.** `prepare_execution()` runs once per preparation cycle, but the
-  index map can change between runs, for example in a partial rerun after a
-  geometry change. The cache is therefore keyed by a fingerprint of the index
-  map: processing key, index key, shape, dtype and a content hash. Object
-  identity is not enough: it does not survive a copied `ProcessingData`, and
-  Python can reuse an identity after an object is freed. Hashing the 36 MB SAXS
-  map with BLAKE2b takes about 40 ms. Open question 7 asks whether
-  invalidation from the dependency contract should replace the hash.
-- **Lifetime.** The cache lives as long as the step instance.
-  `run_pipeline_job` reuses the instances when the same `Pipeline` object is
-  passed again; a YAML path builds new instances every time, and the cache
-  never hits. The server builds a new `Pipeline` from the session's YAML for
-  every process request (`process_service`), so in session and chunked runs
-  the cache does not survive from one request to the next. There the grouping
-  is rebuilt once per chunk, which batch mode already spreads over N frames.
-  Open question 10 asks whether the grouping should persist across server
-  requests as well.
-- **Expected gain.** In a frame-by-frame run with a reused `Pipeline`: most of
-  the 0.22 s per frame, less the hash, about 0.1–0.15 s per frame in the
-  example. The larger remaining cost of the averager is propagating nine
-  uncertainty components.
-
 ## Periodic coordinates: a sector across the ±π seam
 
 ### The problem
@@ -341,8 +422,9 @@ per frame, of which `searchsorted` alone takes 0.13 s.
 `XSGeometryFromPixelCoordinates` computes `Psi` with `arctan2`, in radians, in
 the range [−π, π]: NumPy's `arctan2` returns −π or +π depending on the sign of
 a zero `dy`. `models.binning` requires strictly increasing bin edges. A
-sector centred on ±π (on the negative-x side of the beam centre) therefore cannot be indexed as one bin. It falls into two bins at
-opposite ends of the range, or outside the configured range.
+sector centred on ±π (on the negative-x side of the beam centre) therefore
+cannot be indexed as one bin. It falls into two bins at opposite ends of the
+range, or outside the configured range.
 
 The B21 wrapper and the former scattering averager averaged `Psi` as an angle,
 through the mean sine and cosine. For a full Q ring that mean is not defined,
@@ -391,11 +473,11 @@ and cosine, would need its own uncertainty propagation: the derivative of each
 point is w_i cos(θ_i − θ̄) / (R Σw), where R is the mean resultant length. It
 would also need its own SEM and STD definitions. It becomes undefined as R
 approaches 0, and its mean differs from the arithmetic mean that every other
-axis uses. Wrapping first reuses the existing kernels unchanged. Within a bin that does
-not cross the seam, it gives the weighted mean on the chosen branch, which is
-what a narrow sector needs.
+axis uses. Wrapping first reuses the existing kernels unchanged. Within a bin
+that does not cross the seam, it gives the weighted mean on the chosen branch,
+which is what a narrow sector needs.
 
-## Alternatives considered for per-frame profiles
+## Alternatives considered
 
 - **Port `FramewiseIndexedAverager` as a separate step that wraps the public
   averager.** This would repeat the averager's arguments, the slicing per
@@ -406,18 +488,30 @@ what a narrow sector needs.
 - **Rely on chunked operation with one frame per chunk.** This does not work
   on main, as shown in the background section, and it would put the
   responsibility for stacking frames outside the pipeline.
+- **Reduce all frames in one vectorised pass,** with the group
+  `item * n_bins + bin`. It is no faster than a loop over the items and needs
+  ten times the temporary memory (see [reducing a batch](#reducing-a-batch)).
+- **Cache the grouping in the step's prepared data,** keyed by a content hash
+  of the index map. Proposed in an earlier version of this record; with the
+  lookup-table kernel, the hash costs more than the cache saves (see
+  [the grouping kernel](#the-grouping-kernel)).
 
 ## Compatibility and documentation
 
-- The defaults are unchanged, so existing pipelines run as before. No
-  migration notes are needed.
+- The defaults are unchanged, so existing pipelines run as before, except that
+  bin IDs of 2⁵³ and above now raise where neighbouring IDs could merge
+  silently. That change is a fix, released with `fix:`. No migration notes are
+  needed.
 - **Documentation updates:**
   - regenerate the module reference pages with
     `scripts/generate_module_doc.py`;
   - update [integration and reduction](../../modules/integration-and-reduction.md)
     and the chunking guidance;
   - in `IndexedAverager`'s docstring and argument docs, replace "only bins with
-    positive total weight are emitted" with wording that covers both modes.
+    positive total weight are emitted" with wording that covers both modes,
+    and state the difference between pooling and per-frame averaging;
+  - update the project bundle concepts linked to this record, and their
+    capability status, as each milestone lands.
 - **Commits** use `feat:` or `enh:`. Ordinary pull requests do not edit
   `CHANGELOG.md`.
 - Instrument implementations and examples, such as those for B21, belong in
@@ -427,62 +521,84 @@ what a narrow sector needs.
 
 Each milestone is one pull request, merged in this order unless noted.
 
-1. **`models.reduction`:** explicit-domain grouping and NaN-safe means. Default
-   behaviour unchanged.
-2. **`IndexedAverager`:** `preserve_batch_axes`, documentation and regenerated
-   module reference.
-3. **Chunk planning:** placement of frame-dependent axes, and a chunked
-   acceptance test.
+1. **`models.reduction` and the ID check:** the lookup-table kernel with its
+   fallback, explicit-domain grouping and NaN-safe means; and the limit on bin
+   IDs, checked in `IndexedAverager._prepare_inputs` before the index map is
+   converted. Default behaviour unchanged apart from that limit.
+2. **`IndexedAverager`:** `preserve_batch_axes`, the per-item loop,
+   documentation and regenerated module reference.
+3. **Chunk planning:** placement of frame-dependent axes and of size-one
+   weights, and a chunked acceptance test.
 4. **`WrapPeriodicCoordinate`:** independent of milestones 1–3. It can be
    merged at any point.
-5. **The B21 frame quality filter,** carried over from the `B21-mods` branch to
-   MoDaCor-examples (`DLS/B21`), because `AGENTS.md` places instrument
-   implementations there. It depends on milestone 2 being released.
-   - **Problem in chunked operation.** The filter compares each frame against
-     the extremes of the current batch. With one frame per chunk, any valid
-     frame with positive totals in both regions passes against itself.
-   - **Choice to make in this milestone.** Run the filter on the assembled
-     frame stack, or take global reference totals from its configuration.
-   - **Behaviour to keep.** It currently raises when no frame has finite bins
-     in the low-q or high-q region, or when a reference total is not positive.
-     It currently ignores non-finite bins. The carried-over filter keeps these
-     rules, with acceptance checks for each.
-6. **Grouping cache** in `models.reduction` and `IndexedAverager`. It builds on
-   the domain helper of milestone 1 and is independent of milestones 2–5.
-7. **Frame batches:** `BitwiseOrMasks` allocating the broadcast shape, and
+5. **The B21 example on the generic averager,** in MoDaCor-examples
+   (`DLS/B21`), once milestones 1–3 are released. The example's first pass
+   still configures `FramewiseIndexedAverager` with its old arguments, and its
+   quality pipeline runs `B21FrameQualityFilter` on the assembled stack of a
+   complete measurement. Both modules exist only on MoDaCor's `B21-mods`
+   branch.
+   - Configure `IndexedAverager` in the first pass with
+     `index_key: pixel_index`, `mask_key: mask`, `axis_key: Q`,
+     `preserve_batch_axes: true` and the renamed weight arguments.
+   - Move the instrument filter into MoDaCor-examples and register it there.
+     Because it runs on the assembled stack, it keeps comparing each frame with
+     the extremes of the whole measurement.
+   - Keep its rules: it raises when no frame has finite bins in the low-q or
+     high-q region, or when a reference total is not positive, and it ignores
+     non-finite bins. Each rule gets an acceptance check.
+   - Validate both passes.
+6. **Frame batches:** `BitwiseOrMasks` writing a new `BaseData`, and
    `ConcatenateDatabundles` along the last axis. After milestones 2 and 3.
-8. **The operando example on chunks of N frames,** in MoDaCor-examples
-   (`MAXIV/CoSAXS`), once milestone 7 is released: the sample lanes without
-   frame averaging, a chunk size chosen against memory, and timing against
-   the frame-by-frame runner.
+7. **The operando example on chunks of N frames,** in MoDaCor-examples
+   (`MAXIV/CoSAXS`), once milestone 6 is released: the sample lanes without
+   frame averaging, frame scalars shaped for the batch, a chunk size chosen
+   against memory, and timing against the frame-by-frame runner.
 
 ## Acceptance checks
+
+**For the grouping kernel and bin IDs:**
+
+- The lookup-table kernel and the current grouping give identical bin IDs,
+  selections, dense positions, weight sums and errors, in randomised cases
+  with masks, non-finite values, zero weights, sparse IDs and empty inputs.
+- IDs whose range exceeds the allocation bound take the fallback, with the
+  same result.
+- An index map with an ID of 2⁵³ or above raises a clear error before any
+  conversion, end to end through `IndexedAverager`, for signed integer,
+  unsigned integer and floating-point maps. An ID just below the limit still
+  works.
+- Grouping time on 4.5 million points is reported against the current code.
 
 **For `preserve_batch_axes`:**
 
 - The existing `IndexedAverager` tests pass unchanged, with the option off.
 - Sparse bin IDs (for example 0, 3, 7): the output has three bins, in that
   order, in every frame.
-- A frame with a bin that has no observations gives NaN means, zero counts,
-  zero weight and an effective sample size of 0.
-- A bin with only zero-weight observations is empty: NaN means, zero
-  `sum_weights`, `positive_weight_count`, effective sample size and output
-  weight, and its actual `bin_count`.
+- An ID present in the index map whose points are all masked in every frame
+  stays in the domain, as an empty bin.
+- A frame with a bin that has no observations gives NaN means and
+  uncertainties, zero `sum_weights`, `positive_weight_count` and effective
+  sample size, and output weight 0.
+- A bin with only zero-weight observations is empty in the same way, with its
+  actual `bin_count`.
 - A fully masked frame, and a chunk with only fully masked frames, give NaN
   profiles without an error.
+- An index map with no non-negative IDs raises, in both modes.
 - Zero-weight observations count in `bin_count` but not in
   `positive_weight_count`.
 - With value weights and inverse-variance weights, the per-frame means,
-  propagated sigmas and SEM/STD equal those from reducing each frame on its
-  own in flat mode, on the same domain.
+  propagated sigmas, SEM and STD, counts and axis means equal those from
+  reducing each frame on its own in pooled mode, for every populated bin.
 - Masks that differ per frame give different per-frame axis means for the
   same bin.
 - Two batch axes, `(a, b, slow, fast)`, give `(a, b, n_bins)`.
 - A value with `rank_of_data` 0, or an index map that varies along a batch
   axis, is rejected with a clear message.
+- Peak temporary memory for a batch stays within a small multiple of one
+  item's input size.
 - In-place output and output to a distinct `output_processing_key` both work,
-  as in flat mode.
-- Dependency access tracing shows the same reads and writes as in flat mode.
+  as in pooled mode.
+- Dependency access tracing shows the same reads and writes as in pooled mode.
 - The `modifies` metadata lists every changed field, including weights.
 
 **For chunk planning:**
@@ -491,26 +607,8 @@ Each milestone is one pull request, merged in this order unless noted.
   through the chunked HDF sink, give identical arrays: value signal,
   uncertainties and weights; the persisted axis signal; the axis uncertainties
   from a separately declared axis output; and the diagnostics.
-
-**For the grouping cache:**
-
-- Cached and uncached runs give identical outputs, bit for bit, in default
-  and in batch mode.
-- A second call with the same index map does not rebuild the domain (checked
-  by counting calls to the domain builder), while masks, weights, non-finite
-  values and uncertainty weights change between the calls; each output equals
-  that of an uncached run.
-- Default mode with the cache: an interior bin with no contributions is
-  omitted, a zero-weight point in a populated bin is kept, and an input with
-  nothing to reduce still raises.
-- A reused step with changing chunk sizes, including a short last chunk, hits
-  the cache and gives correct shapes.
-- A changed index map on the same step instance rebuilds the cache; the result
-  equals that of a fresh step.
-- `reset()`, and a configuration update through `modify_config_by_dict()`,
-  leave the next call with an empty cache.
-- A copied `ProcessingData`, with new objects of the same content, hits the
-  cache.
+- With one bin and a chunk size of 1, an empty pilot followed by a populated
+  chunk, and a populated pilot followed by an empty chunk, are both written.
 
 **For frame batches:**
 
@@ -548,47 +646,45 @@ Each milestone is one pull request, merged in this order unless noted.
 - I(Q) in a sector around π, with the mask built from the wrapped `Psi`,
   selects the same pixels as the two halves selected separately.
 
-## Decisions to confirm, and open questions
+## Decisions and open questions
 
-Proposed decisions that need the maintainer's confirmation:
+Decided by the maintainer on 29 December 2026:
 
-1. Output weights of 0 for empty frame–bins, rather than the current constant 1.
-2. No error in batch mode for an input that is entirely empty, where flat mode
-   raises.
+1. Empty frame–bins get output weight 0 and NaN values, as DAWN does, rather
+   than the current constant weight 1.
+2. In batch mode, an input that is entirely empty gives NaN profiles, without
+   the error that pooled mode raises, when the static index map supplies at
+   least one domain ID.
+3. Bin IDs of 2⁵³ and above are rejected with an error rather than supported.
+4. The grouping cache is dropped in favour of the lookup-table kernel, and a
+   batch is reduced one item at a time.
+5. The B21 example moves to the generic averager, with its filter, on the
+   assembled stack, in MoDaCor-examples.
 
 Open questions:
 
-3. Whether static outputs, such as `bin_id`, should become declarable in
-   chunked operation.
-4. Whether index maps that vary per frame are needed, and with them a declared
-   global domain.
-5. The name `WrapPeriodicCoordinate`.
-6. For milestone 5: whether the B21 filter runs on the assembled stack, or
-   takes global reference totals from its configuration.
-7. The cache key: a content hash of the index map (about 40 ms for 4.5
-   Mpixel), or invalidation when a step that writes the index map reruns,
-   derived from the dependency contracts. The second costs nothing, but relies
-   on complete contracts and on no in-place writes through shared objects.
-8. Whether MoDaCor enforces the attachment rule. Pipeline validation could
-   reject `copy: false` for a key that a later step's resolved dependency
-   contract declares as written; that is conservative, because neither the
-   contracts nor the public `modifies` metadata distinguish replacing an entry
-   from changing it in place. Precise detection would need an explicit
-   mutation contract. Read-only arrays alone do not protect shared data,
-   because `BaseData` in-place arithmetic can replace the buffer while keeping
-   the shared container; protection would have to work at the `BaseData`
-   boundary.
-9. Guidance on chunk size against memory, given full-size uncertainty
-   components.
-10. Whether the grouping should persist across server requests: either the
-    server keeps the parsed `Pipeline` of a session between requests, or the
-    grouping is stored as derived data in `ProcessingData` beside the index
-    map. The second needs an explicit ownership and invalidation mechanism:
-    `IndexByCoordinate` writes only its index and edge entries, and dirty-step
-    selection chooses steps to run but does not remove derived entries. A
-    direct replacement of the index map, and a reused runner, would also have
-    to invalidate it, and any new keys would be declared and traced as
-    processing reads and writes.
+6. Whether static outputs, such as `bin_id`, should become declarable in
+    chunked operation.
+7. Whether index maps that vary per frame are needed, and with them a declared
+    global domain.
+8. The name `WrapPeriodicCoordinate`.
+9. Whether MoDaCor enforces the attachment rule. Pipeline validation could
+    reject `copy: false` for a key that a later step's resolved dependency
+    contract declares as written; that is conservative, because neither the
+    contracts nor the public `modifies` metadata distinguish replacing an entry
+    from changing it in place. Precise detection would need an explicit
+    mutation contract. Read-only arrays alone do not protect shared data,
+    because `BaseData` in-place arithmetic can replace the buffer while keeping
+    the shared container; protection would have to work at the `BaseData`
+    boundary.
+10. Guidance on chunk size against memory, given full-size uncertainty
+    components.
+11. Where the allocation bound of the lookup-table kernel lies, relative to the
+    number of points.
+12. A step that removes empty bins, as DAWN does after integration. For a single
+    profile it can drop the NaN bins. For a stack of frames it must keep one
+    grid, so it could only drop bins that are empty in every frame, or leave the
+    removal to the sink or the analysis.
 
 ## References
 
@@ -599,5 +695,8 @@ Open questions:
   2026. It confirmed both chunk-planning failures with in-memory probes.
 - Profiling of the operando example (MoDaCor-examples `MAXIV/CoSAXS`,
   `cosaxs-draft` at bb5baab) on MoDaCor v1.18.0, 28 December 2026: the
-  per-frame times, the grouping cost, the memory per frame and the cost of
-  hashing the index map quoted above.
+  per-frame times, the grouping cost and the memory per frame quoted above.
+- A reassessment on main at a7eea8f, 29 December 2026, cross-checked by Codex:
+  the grouping and batch benchmarks, the hash cost, the probes of shared
+  uncertainty terms, size-one weights in chunk planning, the shape of
+  frame scalars from source bindings, and bin IDs above 2⁵³.
