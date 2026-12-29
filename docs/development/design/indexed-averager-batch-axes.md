@@ -117,11 +117,13 @@ Four facts about the current code shape this design:
 - The check runs in `IndexedAverager._prepare_inputs`, on the index map as it
   was given and before the conversion through float64 and int64: on signed
   and unsigned integer maps (a large unsigned ID could otherwise also lose its
-  sign) and on floating-point maps.
+  sign) and on floating-point, object and string maps. For the last three it
+  checks the values after conversion to float64, which is exact for the
+  limit: rounding never takes a value of 2⁵³ or more below 2⁵³.
 - No realistic bin grid comes near this limit. A larger ID points to a
-  mistake in the index map, and the error message says so. Keeping integer
-  index arrays as integers throughout would lift the limit; that is not worth
-  doing now.
+  mistake in the index map, and the error message says so. Since milestone 1,
+  integer index maps no longer pass through float64 in `IndexedAverager`, so
+  the limit is a policy rather than a technical necessity; it stays.
 
 ### The grouping kernel
 
@@ -136,6 +138,18 @@ weights, took 60.5 ms against 103.4 ms for the current code, in a separate run
 with 500 bins. It matched the current grouping in 250
 small randomised cases, including zero weights and the error for an empty
 input.
+
+**Measured after milestone 1** (29 December 2026, on main at aab2ec8 against
+the milestone 1 branch, NumPy 2.5, Apple silicon, one process). A synthetic
+2162 × 2068 frame, the size of the CoSAXS Eiger, with Q from the distance to
+a beam centre, 1000 logarithmic bins, a random 33 % mask, Poisson counts with
+three full-size and three size-one uncertainty components on the value and one
+on Q. One `IndexedAverager.calculate()` took 0.29–0.30 s instead of 0.53 s
+(median of five calls), and the grouping alone 61 ms instead of 175 ms
+(profiler). All outputs were identical, except the two size-one components
+that were not exact constants in the old path, which differed by at most
+2 × 10⁻¹³ relative. Most of the remaining gain came from not expanding the
+size-one components to the full frame.
 
 **Decision.**
 
@@ -514,8 +528,9 @@ which is what a narrow sector needs.
     and state the difference between pooling and per-frame averaging;
   - update the project bundle concepts linked to this record, and their
     capability status, as each milestone lands.
-- **Commits** use `feat:` or `enh:`. Ordinary pull requests do not edit
-  `CHANGELOG.md`.
+- **Commits** use `feat:` or `enh:` for the new capabilities, `perf:` for the
+  faster kernel and `fix:` for the limit on bin IDs. Ordinary pull requests do
+  not edit `CHANGELOG.md`.
 - Instrument implementations and examples, such as those for B21, belong in
   MoDaCor-examples.
 
@@ -682,9 +697,10 @@ Open questions:
 10. Guidance on chunk size against memory, given full-size uncertainty
     components.
 11. Where the allocation bound of the lookup-table kernel lies, relative to the
-    number of points. Settled in milestone 1: the ID range may be at most the
-    number of points, or 65 536 for small inputs, so the two tables take at
-    most about twice the memory of the index map.
+    number of points. Settled in milestone 1: the lookup tables are used for
+    integer IDs while R ≤ max(N, 65 536); each of the two tables holds R
+    entries of 8 bytes, so for N above 65 536 they take at most twice the
+    memory of an int64 index map.
 12. A step that removes empty bins, as DAWN does after integration. For a single
     profile it can drop the NaN bins. For a stack of frames it must keep one
     grid, so it could only drop bins that are empty in every frame, or leave the

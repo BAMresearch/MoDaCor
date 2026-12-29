@@ -225,15 +225,20 @@ class GroupedObservations:
 
 
 # The lookup-table kernel indexes two tables by the bin ID itself, so their length is the ID range R (the largest
-# ID plus 1), not the number of bins. They are used while R stays within the number of points, or
-# LOOKUP_TABLE_MIN_RANGE for small inputs: the tables then take at most about twice the memory of the index map.
-# Larger, sparse ID ranges take the sorted-unique fallback.
+# ID plus 1), not the number of bins. It is used for integer IDs while R <= max(N, LOOKUP_TABLE_MIN_RANGE) for N
+# points; each table holds R entries of 8 bytes. Larger, sparse ID ranges and non-integer IDs take the sorted-unique
+# fallback.
 LOOKUP_TABLE_MIN_RANGE = 1 << 16
 
 
 def lookup_table_fits(id_range: int, n_points: int) -> bool:
     """Whether tables of length ``id_range`` are within the lookup-table kernel's allocation bound."""
     return id_range <= max(n_points, LOOKUP_TABLE_MIN_RANGE)
+
+
+def _integer_ids(*arrays: np.ndarray) -> bool:
+    """Whether every array holds integer IDs, the only dtype the lookup tables accept."""
+    return all(np.asarray(a).dtype.kind in "iu" for a in arrays)
 
 
 def bin_domain(indices: np.ndarray) -> np.ndarray:
@@ -245,9 +250,10 @@ def bin_domain(indices: np.ndarray) -> np.ndarray:
     ids = ids[ids >= 0]
     if ids.size == 0:
         raise ValueError("the index map holds no non-negative bin ID.")
-    id_range = int(ids.max()) + 1
-    if lookup_table_fits(id_range, ids.size):
-        return np.flatnonzero(np.bincount(ids, minlength=id_range))
+    if _integer_ids(ids):
+        id_range = int(ids.max()) + 1
+        if lookup_table_fits(id_range, ids.size):
+            return np.flatnonzero(np.bincount(ids, minlength=id_range))
     return np.unique(ids)
 
 
@@ -257,8 +263,8 @@ def dense_positions(ids: np.ndarray, domain: np.ndarray) -> np.ndarray:
     domain = np.asarray(domain)
     if domain.size == 0 or ids.size == 0:
         return np.full(ids.shape, -1, dtype=np.intp)
-    id_range = int(domain[-1]) + 1
-    if domain[0] >= 0 and lookup_table_fits(id_range, ids.size):
+    id_range = int(domain[-1]) + 1 if _integer_ids(domain) else 0
+    if _integer_ids(ids, domain) and domain[0] >= 0 and lookup_table_fits(id_range, ids.size):
         table = np.full(id_range, -1, dtype=np.intp)
         table[domain] = np.arange(domain.size, dtype=np.intp)
         if ids.min() >= 0 and ids.max() < id_range:
@@ -275,7 +281,7 @@ def dense_positions(ids: np.ndarray, domain: np.ndarray) -> np.ndarray:
 
 def _populated_ids(ids: np.ndarray) -> np.ndarray:
     """Sorted unique IDs of the contributing observations."""
-    if ids.min() >= 0:
+    if _integer_ids(ids) and ids.min() >= 0:
         id_range = int(ids.max()) + 1
         if lookup_table_fits(id_range, ids.size):
             return np.flatnonzero(np.bincount(ids, minlength=id_range)).astype(ids.dtype, copy=False)
@@ -327,27 +333,31 @@ def grouped_uncertainties(
 
     A component is either one sigma per selected observation, or a single value shared by all of them (size 1).
     Both are treated as independent between observations, so a shared sigma gives ``sigma * sqrt(sum w**2) /
-    sum w``: the same as broadcasting it, up to rounding, without building the full array. Groups without weight
-    get NaN.
+    sum w``: the same as broadcasting it, up to rounding, without building the full array. Where that shortcut
+    could differ (a non-finite sigma or squared sigma, or a sum of squared weights that overflows), the shared sigma
+    is broadcast instead. Groups without weight get NaN.
     """
     result: dict[str, np.ndarray] = {}
     squared_weights = None
     for name, selected in components.items():
-        selected = np.asarray(selected, dtype=float)
+        selected = np.asarray(selected)
+        if squared_weights is None:
+            squared_weights = weights**2
         if selected.size == 1:
+            shared = np.float64(selected.reshape(()))
             if sum_squared_weights is None:
-                if squared_weights is None:
-                    squared_weights = weights**2
                 sum_squared_weights = np.bincount(dense_indices, weights=squared_weights, minlength=sum_weights.size)
-            variance_sum = sum_squared_weights * selected.reshape(()) ** 2
-        else:
-            if squared_weights is None:
-                squared_weights = weights**2
-            variance_sum = np.bincount(
-                dense_indices,
-                weights=squared_weights * (selected**2),
-                minlength=sum_weights.size,
-            )
+            with np.errstate(over="ignore"):
+                shortcut = np.isfinite(shared**2) and bool(np.all(np.isfinite(sum_squared_weights)))
+            if shortcut:
+                result[name] = _per_group(np.sqrt(sum_squared_weights * shared**2), sum_weights)
+                continue
+            selected = np.full(weights.shape, shared)
+        variance_sum = np.bincount(
+            dense_indices,
+            weights=squared_weights * (selected**2),
+            minlength=sum_weights.size,
+        )
         result[name] = _per_group(np.sqrt(variance_sum), sum_weights)
     return result
 

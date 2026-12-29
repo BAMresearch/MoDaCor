@@ -167,7 +167,7 @@ def _random_case(rng, n, max_id, sparse):
 @pytest.mark.parametrize("force_fallback", [False, True])
 def test_lookup_kernel_matches_reference_grouping(monkeypatch, sparse, force_fallback):
     if force_fallback:
-        monkeypatch.setattr(reduction_module, "LOOKUP_TABLE_MIN_RANGE", 0)
+        monkeypatch.setattr(reduction_module, "lookup_table_fits", lambda *_: False)
     rng = np.random.default_rng(20261229)
     for case in range(250):
         ids, values, weights, valid = _random_case(rng, int(rng.integers(1, 60)), int(rng.integers(1, 12)), sparse)
@@ -200,7 +200,7 @@ def test_lookup_kernel_takes_the_fallback_beyond_its_allocation_bound():
 @pytest.mark.parametrize("force_fallback", [False, True])
 def test_dense_positions_mark_ids_outside_the_domain(monkeypatch, force_fallback):
     if force_fallback:
-        monkeypatch.setattr(reduction_module, "LOOKUP_TABLE_MIN_RANGE", 0)
+        monkeypatch.setattr(reduction_module, "lookup_table_fits", lambda *_: False)
     domain = np.array([0, 3, 7])
     ids = np.array([7, 0, 3, 1, 8, -1, 3, 100])
     np.testing.assert_array_equal(dense_positions(ids, domain), [2, 0, 1, -1, -1, -1, 1, -1])
@@ -262,3 +262,67 @@ def test_shared_sigma_matches_its_broadcast_up_to_rounding():
         {"t": np.full(400, 0.37)}, dense_indices=dense, weights=weights, sum_weights=sum_w
     )
     np.testing.assert_allclose(shared["t"], broadcast["t"], rtol=1e-13, atol=0)
+
+
+@pytest.mark.parametrize(
+    "ids",
+    [
+        np.array([0, 1, 1, 3], dtype=np.int32),
+        np.array([0, 1, 1, 3], dtype=np.uint64),
+        np.array([0.0, 1.0, 1.0, 3.0]),
+        np.array([0, 1, 1, 3], dtype=object),
+        np.array([False, True, True, True]),
+        np.array([[0, 9], [1, 9], [1, 9], [3, 9]], dtype=np.int64)[:, 0],
+    ],
+    ids=["int32", "uint64", "float", "object", "bool", "non-contiguous"],
+)
+def test_grouping_accepts_the_id_dtypes_it_accepted_before(ids):
+    values = np.array([1.0, 2.0, 3.0, 4.0])
+    weights = np.ones(4)
+    valid = np.ones(4, bool)
+    grouped = group_observations(ids, values, None, weights, valid)
+    populated, selection, dense, sum_w, sum_w2, _ = _reference_grouping(ids, values, weights, valid)
+    np.testing.assert_array_equal(grouped.bin_ids, populated)
+    np.testing.assert_array_equal(grouped.selection, selection)
+    np.testing.assert_array_equal(grouped.dense_indices, dense)
+    np.testing.assert_array_equal(grouped.sum_weights, sum_w)
+    np.testing.assert_array_equal(bin_domain(ids), np.unique(ids[ids >= 0]))
+    np.testing.assert_array_equal(dense_positions(ids, populated), dense)
+
+
+def test_negative_ids_marked_valid_group_as_before():
+    ids = np.array([-3, 0, -3, 2, 2])
+    values = np.array([1.0, 2.0, 3.0, 4.0, 5.0])
+    weights = np.ones(5)
+    valid = np.ones(5, bool)
+    grouped = group_observations(ids, values, None, weights, valid)
+    populated, selection, dense, sum_w, _, _ = _reference_grouping(ids, values, weights, valid)
+    np.testing.assert_array_equal(grouped.bin_ids, populated)
+    np.testing.assert_array_equal(grouped.dense_indices, dense)
+    np.testing.assert_array_equal(grouped.sum_weights, sum_w)
+
+
+def test_dense_positions_of_no_ids():
+    np.testing.assert_array_equal(dense_positions(np.array([], dtype=np.int64), np.array([0, 3])), [])
+
+
+@pytest.mark.parametrize(
+    "sigma, weights",
+    [
+        (np.inf, np.array([0.0, 1.0])),
+        (np.nan, np.array([1.0, 1.0])),
+        (1e-154, np.array([1e154, 1e154])),
+        (1e200, np.array([1.0, 2.0])),
+    ],
+)
+def test_shared_sigma_falls_back_to_its_broadcast_where_the_shortcut_could_differ(sigma, weights):
+    dense = np.zeros(2, dtype=np.intp)
+    sum_w = np.bincount(dense, weights=weights, minlength=1)
+    with np.errstate(all="ignore"):
+        shared = grouped_uncertainties(
+            {"t": np.array([sigma])}, dense_indices=dense, weights=weights, sum_weights=sum_w
+        )
+        broadcast = grouped_uncertainties(
+            {"t": np.full(2, sigma)}, dense_indices=dense, weights=weights, sum_weights=sum_w
+        )
+    np.testing.assert_array_equal(shared["t"], broadcast["t"])

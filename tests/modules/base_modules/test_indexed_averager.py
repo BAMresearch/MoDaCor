@@ -256,6 +256,8 @@ def test_stage0_batch_legacy_fold_uses_same_global_for_sem_and_std(caplog):
         np.array([0, 0, 2**64 - 1, 1], dtype=np.uint64),
         np.array([0.0, 0.0, 2.0**53, 1.0]),
         np.array([0.0, np.nan, 1e300, 1.0]),
+        np.array([0, 0, 2**53, 2**53 + 1], dtype=object),
+        np.array(["0", "0", "9007199254740993", "1"]),
     ],
 )
 def test_bin_ids_from_2_to_the_53_raise_before_conversion(index_map):
@@ -295,3 +297,14 @@ def test_size_one_uncertainty_matches_its_broadcast_and_rejects_extra_dimensions
     assert_allclose(reduce(np.array(0.3)), reduce(np.full(4, 0.3)), rtol=1e-13, atol=0)
     with pytest.raises(ValueError, match="cannot broadcast"):
         reduce(np.full((1, 1), 0.3))
+
+
+def test_low_precision_float_index_map_needs_no_warning():
+    import warnings
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        result = IndexedAverager(configuration={"axis_key": None})._reduce_bundle(
+            _bundle(indices=np.array([0, 0, 1, 1], dtype=np.float16))
+        )
+    assert_array_equal(result["bin_id"].signal, [0, 1])

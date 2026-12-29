@@ -62,13 +62,20 @@ def _broadcast(array: np.ndarray, shape: tuple[int, ...], description: str) -> n
 def _check_bin_id_range(index_signal: np.ndarray, index_key: str) -> None:
     """Reject bin IDs of ``MAX_BIN_ID`` and above, before the map is converted."""
     raw = np.asarray(index_signal)
-    if raw.size == 0 or raw.dtype.kind not in "iuf":
+    if raw.size == 0 or raw.dtype.kind == "b":
         return
-    if raw.dtype.kind == "f":
-        with np.errstate(invalid="ignore"):
-            too_large = bool(np.any(np.isfinite(raw) & (raw >= MAX_BIN_ID)))
-    else:
+    if raw.dtype.kind in "iu":
         too_large = int(raw.max()) >= MAX_BIN_ID
+    else:
+        # Floating-point, object and string maps: rounding to float64 never takes a value of 2**53 or more below
+        # 2**53, so checking the converted values is exact for the limit. A map that cannot be converted raises
+        # later, as before.
+        try:
+            converted = raw.astype(np.float64)
+        except (TypeError, ValueError):
+            return
+        with np.errstate(invalid="ignore"):
+            too_large = bool(np.any(np.isfinite(converted) & (converted >= np.float64(MAX_BIN_ID))))
     if too_large:
         raise ValueError(
             f"IndexedAverager: index {index_key!r} holds bin IDs of 2**53 (about 9e15) or more, which are not "
