@@ -246,3 +246,15 @@ def test_stage0_batch_legacy_fold_uses_same_global_for_sem_and_std(caplog):
     records = [r for r in caplog.records if "legacy fold" in r.message]
     assert len(records) == 1
     assert "SEM" in records[0].message and "STD" in records[0].message
+
+
+def test_size_one_uncertainty_matches_its_broadcast_and_rejects_extra_dimensions():
+    def reduce(uncertainty):
+        bundle = _bundle(weights=(1.0, 2.0, 1.0, 3.0))
+        bundle["signal"].uncertainties["shared"] = uncertainty
+        return IndexedAverager(configuration={})._reduce_bundle(bundle)["signal"].uncertainties["shared"]
+
+    assert_allclose(reduce(np.array([0.3])), reduce(np.full(4, 0.3)), rtol=1e-13, atol=0)
+    assert_allclose(reduce(np.array(0.3)), reduce(np.full(4, 0.3)), rtol=1e-13, atol=0)
+    with pytest.raises(ValueError, match="cannot broadcast"):
+        reduce(np.full((1, 1), 0.3))

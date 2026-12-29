@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 __all__ = ["IndexedAverager"]
-__version__ = "20261103.2"
+__version__ = "20261229.1"
 
 from pathlib import Path
 
@@ -55,6 +55,20 @@ def _broadcast(array: np.ndarray, shape: tuple[int, ...], description: str) -> n
         raise ValueError(f"IndexedAverager: {description} cannot broadcast to value shape {shape}.") from exc
 
 
+def _component(uncertainty: np.ndarray, shape: tuple[int, ...], selection: np.ndarray, name: str) -> np.ndarray:
+    """One uncertainty component for the selected observations; a size-one component stays a single value."""
+    array = np.asarray(uncertainty)
+    if array.size == 1:
+        try:
+            broadcast_shape = np.broadcast_shapes(array.shape, shape)
+        except ValueError:
+            broadcast_shape = None
+        if broadcast_shape != tuple(shape):
+            raise ValueError(f"IndexedAverager: uncertainty {name!r} cannot broadcast to value shape {shape}.")
+        return array.reshape(1)
+    return _broadcast(array, shape, f"uncertainty {name!r}")[selection]
+
+
 def _propagate_uncertainties(
     data: BaseData,
     *,
@@ -63,12 +77,18 @@ def _propagate_uncertainties(
     dense_indices: np.ndarray,
     weights: np.ndarray,
     sum_weights: np.ndarray,
+    sum_squared_weights: np.ndarray,
 ) -> dict[str, np.ndarray]:
     components = {
-        name: _broadcast(uncertainty, shape, f"uncertainty {name!r}")[selection]
-        for name, uncertainty in data.uncertainties.items()
+        name: _component(uncertainty, shape, selection, name) for name, uncertainty in data.uncertainties.items()
     }
-    return grouped_uncertainties(components, dense_indices=dense_indices, weights=weights, sum_weights=sum_weights)
+    return grouped_uncertainties(
+        components,
+        dense_indices=dense_indices,
+        weights=weights,
+        sum_weights=sum_weights,
+        sum_squared_weights=sum_squared_weights,
+    )
 
 
 class IndexedAverager(ProcessStep):
@@ -335,6 +355,7 @@ class IndexedAverager(ProcessStep):
             dense_indices=grouped.dense_indices,
             weights=grouped.weights,
             sum_weights=grouped.sum_weights,
+            sum_squared_weights=grouped.sum_squared_weights,
         )
         axis_uncertainties = (
             {}
@@ -346,6 +367,7 @@ class IndexedAverager(ProcessStep):
                 dense_indices=grouped.dense_indices,
                 weights=grouped.weights,
                 sum_weights=grouped.sum_weights,
+                sum_squared_weights=grouped.sum_squared_weights,
             )
         )
 
