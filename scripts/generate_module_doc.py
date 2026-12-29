@@ -101,7 +101,6 @@ def _maybe_reexec_with_local_venv() -> None:
         return
 
     candidate_bins = [
-        PROJECT_ROOT / ".venv-dev" / "bin" / "python",
         PROJECT_ROOT / ".venv" / "bin" / "python",
     ]
     for candidate in candidate_bins:

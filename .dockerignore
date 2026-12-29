@@ -1,0 +1,9 @@
+# Keep local environments and build output out of the image (COPY . /app)
+.venv
+.venv-*
+.tox
+build
+dist
+*.egg-info
+**/__pycache__
+.pytest_cache

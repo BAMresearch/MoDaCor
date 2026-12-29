@@ -15,6 +15,7 @@ pypi_host: pypi.org
 python_versions:
 - '3.12'
 - '3.13'
+- '3.14'
 release_date_question: 25-05-21
 repo_hosting_domain: github.com
 repo_main_branch: main

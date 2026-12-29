@@ -21,20 +21,18 @@ jobs:
           fetch-depth: 0
           ref: main
 
-      - name: Setting up Python 3.12
-        uses: actions/setup-python@v6
+      - name: Setting up uv and Python 3.12
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           python-version: '3.12'
-          cache: pip
-          cache-dependency-path: |
+          enable-cache: true
+          cache-dependency-glob: |
+            uv.lock
             pyproject.toml
 
       - name: Install dependencies
         shell: sh
-        run: |
-          [ -d "/c/miniconda" ] && /c/miniconda/condabin/activate.bat
-          python -m pip install --upgrade pip
-          python -m pip install --progress-bar=off .[ci]
+        run: uv sync --locked --only-group ci
 
       - name: Read current package version
         id: current
@@ -67,9 +65,9 @@ jobs:
         shell: sh
         run: |
           set -eu
-          NEWVER=$(semantic-release version --print)
+          NEWVER=$(uv run --no-sync semantic-release version --print)
           [ -z "$NEWVER" ] && exit 1
-          LASTVER=$(semantic-release version --print-last-released 2>/dev/null || true)
+          LASTVER=$(uv run --no-sync semantic-release version --print-last-released 2>/dev/null || true)
           echo "version=$NEWVER" >> "$GITHUB_OUTPUT"
           if [ "$NEWVER" = "$LASTVER" ]; then
             echo "release_needed=false" >> "$GITHUB_OUTPUT"
@@ -86,7 +84,9 @@ jobs:
           set -eu
           sed -i -e "s/v\([0-9]\+\.\)\{2\}\([0-9]\+\)/v$NEWVER/g" README.md
           sed -i -e "/version:/s/\([0-9]\+\.\)\{2\}[0-9]\+/$NEWVER/" .copier-answers.yml
-          semantic-release version --no-commit --no-tag --no-push --no-vcs-release
+          uv run --no-sync semantic-release version --no-commit --no-tag --no-push --no-vcs-release
+          # The lock omits MoDaCor's own (dynamic) version, so a bump must leave it valid.
+          uv lock --check
 
       - name: Create release pull request
         if: steps.semver.outputs.release_needed == 'true'

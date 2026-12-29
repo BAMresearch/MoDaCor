@@ -30,13 +30,11 @@ question, not package directory:
 ## Build locally
 
 ```bash
-uv venv --python 3.12 .venv-docs
-source .venv-docs/bin/activate
-uv pip install -e ".[docs]"
-python scripts/generate_module_doc.py \
+uv sync --locked
+uv run --locked python scripts/generate_module_doc.py \
   --all --output-dir docs/reference/modules \
   --index docs/reference/modules/index.md --check
-sphinx-build -E -W --keep-going -b html docs dist/docs
+uv run --locked sphinx-build -E -W --keep-going -b html docs dist/docs
 ```
 
 Or run `tox -e docs`. Use `tox -e linkcheck` for external and internal link

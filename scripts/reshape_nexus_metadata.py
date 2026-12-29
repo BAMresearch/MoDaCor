@@ -33,7 +33,7 @@ def _maybe_reexec_with_local_venv() -> None:
     if os.environ.get("MODACOR_NEXUS_RESHAPE_REEXEC") == "1":
         return
 
-    for candidate in (PROJECT_ROOT / ".venv" / "bin" / "python", PROJECT_ROOT / ".venv-dev" / "bin" / "python"):
+    for candidate in (PROJECT_ROOT / ".venv" / "bin" / "python",):
         if not candidate.exists():
             continue
         if Path(sys.executable).resolve() == candidate.resolve():

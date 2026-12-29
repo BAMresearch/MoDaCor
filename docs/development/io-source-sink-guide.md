@@ -180,7 +180,8 @@ copies, so in-place processing does not modify later reads. Call
 `source.clear_cache()` after server-side updates. Explicit slices bypass the
 full-array cache. An empty key or `@attribute` resolves relative to `base_path`.
 
-Install `pip install 'modacor[tiled-tests]'` and run
-`python -m pytest tests/io/tiled` for source and sink integration tests against
+In a source checkout, `uv sync --locked` installs the `tiled-tests` dependency
+group (part of `dev`); run `uv run --locked pytest tests/io/tiled`, or
+`uv run --locked tox -e tiled`, for source and sink integration tests against
 an in-process Tiled server with temporary storage. This exercises real client
 requests and serialization without an external service or listening port.

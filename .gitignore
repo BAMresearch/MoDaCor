@@ -87,4 +87,3 @@ example_notebook/mydask.html
 *.code-workspace
 *.bkp
 .$*
-uv.lock

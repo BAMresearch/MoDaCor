@@ -11,10 +11,12 @@ include .pre-commit-config.yaml
 include .copier-answers.yml
 include .flake8
 include tox.ini
+include uv.lock
 include templates/*.j2
 include notebooks/*.ipynb
 include *.container
 include Dockerfile
+include .dockerignore
 
 include *.md
 include AUTHORS.rst

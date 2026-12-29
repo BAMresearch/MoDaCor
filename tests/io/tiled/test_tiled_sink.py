@@ -117,7 +117,7 @@ def test_sink_rejects_invalid_paths_before_writing(processing_data):
 
 def test_sink_round_trip_through_tiled_catalog(tmp_path, processing_data):
     pytest.importorskip("tiled")
-    pytest.importorskip("sqlalchemy", reason="Install modacor[tiled-tests] for server integration tests")
+    pytest.importorskip("sqlalchemy", reason="Install the tiled-tests dependency group for server integration tests")
     from tiled.catalog import in_memory
     from tiled.client import Context, from_context
     from tiled.server.app import build_app

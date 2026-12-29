@@ -10,7 +10,7 @@ from modacor.io.tiled import TiledSource
 
 def test_tiled_source_reads_from_server():
     pytest.importorskip("tiled")
-    pytest.importorskip("sqlalchemy", reason="Install modacor[tiled-tests] for server integration tests")
+    pytest.importorskip("sqlalchemy", reason="Install the tiled-tests dependency group for server integration tests")
     from tiled.adapters.array import ArrayAdapter
     from tiled.adapters.mapping import MapAdapter
     from tiled.client import Context, from_context
